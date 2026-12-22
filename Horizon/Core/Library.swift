@@ -87,28 +87,25 @@ final class Library {
         isRefreshing = true
         defer { isRefreshing = false }
 
-        struct Job: Sendable { var url: URL; var key: String; var etag: String?; var lastModified: String? }
-        var queue = feeds.compactMap { feed in
-            URL(string: feed.url).map { Job(url: $0, key: feed.url, etag: feed.etag, lastModified: feed.lastModified) }
-        }
-        typealias Outcome = (key: String, result: Swift.Result<FeedClient.Result, Error>)
-        await withTaskGroup(of: Outcome.self) { group in
-            func startNext() {
-                guard let job = queue.popLast() else { return }
-                group.addTask {
+        // Plain tasks, not a task group: build 9 crashed inside Swift's TaskGroup
+        // on iOS 27.2 while refreshing.
+        let queue = RefreshQueue(feeds.compactMap { feed in
+            URL(string: feed.url).map { .init(url: $0, key: feed.url, etag: feed.etag, lastModified: feed.lastModified) }
+        })
+        let workers = (0..<6).map { _ in
+            Task {
+                while let job = queue.next() {
+                    let result: Swift.Result<FeedClient.Result, Error>
                     do {
-                        return (job.key, .success(try await FeedClient.refresh(job.url, etag: job.etag, lastModified: job.lastModified)))
+                        result = .success(try await FeedClient.refresh(job.url, etag: job.etag, lastModified: job.lastModified))
                     } catch {
-                        return (job.key, .failure(error))
+                        result = .failure(error)
                     }
+                    apply(result, to: job.key)
                 }
             }
-            for _ in 0..<6 { startNext() }
-            while let outcome = await group.next() {
-                apply(outcome.result, to: outcome.key)
-                startNext()
-            }
         }
+        for worker in workers { await worker.value }
         lastRefresh = .now
         save()
     }
@@ -183,4 +180,13 @@ final class Library {
     }
 
     private func save() { try? context.save() }
+}
+
+/// Feeds still waiting to be fetched.
+@MainActor
+private final class RefreshQueue {
+    struct Job: Sendable { var url: URL; var key: String; var etag: String?; var lastModified: String? }
+    private var jobs: [Job]
+    init(_ jobs: [Job]) { self.jobs = jobs }
+    func next() -> Job? { jobs.popLast() }
 }
