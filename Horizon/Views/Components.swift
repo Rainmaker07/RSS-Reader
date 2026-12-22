@@ -53,6 +53,8 @@ struct StoryImage: View {
             .task(id: url) {
                 image = nil
                 let loaded = await ImageStore.shared.image(for: url, pixels: pixels)
+                // The row may have moved on to another story while this was loading.
+                guard !Task.isCancelled else { return }
                 withAnimation(.easeOut(duration: 0.2)) { image = loaded }
             }
             .accessibilityHidden(true)

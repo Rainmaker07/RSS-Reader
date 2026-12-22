@@ -61,6 +61,7 @@ struct TodayView: View {
         return List {
             if let lead {
                 StoryLink(article: stories[lead], route: .init(uids: uids, index: lead)) { LargeStory(article: stories[lead]) }
+                    .id(stories[lead].uid)
                     .listRowSeparator(.hidden, edges: .top)
             }
             section(nil, today, stories, uids)
@@ -85,8 +86,9 @@ struct TodayView: View {
                     .listRowSeparator(.hidden, edges: .top)
                     .accessibilityAddTraits(.isHeader)
             }
-            ForEach(Array(indices.enumerated()), id: \.element) { position, index in
-                let article = stories[index]
+            // Identified by story, not position, so rows never swap contents as stories arrive.
+            ForEach(indices.enumerated().map { (position: $0.offset, index: $0.element, article: stories[$0.element]) },
+                    id: \.article.uid) { position, index, article in
                 StoryLink(article: article, route: .init(uids: uids, index: index)) {
                     if style == .compact {
                         CompactRow(article: article)
