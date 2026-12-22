@@ -16,8 +16,13 @@ concurrency:
 jobs:
   # One job on purpose: Xcode 27 machines are scarce, and every extra job waits for its own.
   release:
-    name: Test, build and send to TestFlight
-    runs-on: xcode-27
+    name: ${{ matrix.runner == 'xcode-27' && 'Test, build and send to TestFlight' || 'Test on iOS 26' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # iOS 26 is the oldest version we support. Only the Xcode 27 machine releases.
+        runner: [macos-26, xcode-27]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -76,10 +81,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: screenshots
+          name: screenshots-${{ matrix.runner }}
           path: shots
           retention-days: 7
       - name: Archive
+        if: matrix.runner == 'xcode-27'
         env:
           BUNDLE_ID: ${{ vars.BUNDLE_ID }}
         run: |
@@ -91,6 +97,7 @@ jobs:
             | tee build.log | grep -E 'error:|warning: |\*\* ' || { tail -60 build.log; exit 1; }
           plutil -p build/Horizon.xcarchive/Products/Applications/Horizon.app/Info.plist
       - name: Check for Apple keys
+        if: matrix.runner == 'xcode-27'
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -103,6 +110,7 @@ jobs:
           done
           exit $missing
       - name: Sign and upload
+        if: matrix.runner == 'xcode-27'
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
