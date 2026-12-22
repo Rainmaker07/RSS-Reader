@@ -24,8 +24,8 @@ jobs:
         run: |
           xcodebuild -version
           UDID=$(xcrun simctl list devices available -j | python3 -c '
-          import json, sys
-          found = [(r, d) for r, ds in json.load(sys.stdin)["devices"].items() if "iOS" in r for d in ds if d["name"].startswith("iPhone")]
+          import json, re, sys
+          found = [(r, d) for r, ds in json.load(sys.stdin)["devices"].items() if re.search(r"\.iOS(-\d+)+$", r) for d in ds if d["name"].startswith("iPhone")]
           found.sort(key=lambda x: ([int(n) for n in x[0].split("iOS-")[1].split("-")], x[1]["name"].endswith("Pro")))
           print(found[-1][0], found[-1][1]["name"], file=sys.stderr)
           print(found[-1][1]["udid"])')
