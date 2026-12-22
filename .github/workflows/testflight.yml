@@ -21,7 +21,8 @@ jobs:
       fail-fast: false
       matrix:
         # iOS 26 is the oldest version we support. Only the Xcode 27 machine releases.
-        runner: [macos-26, xcode-27]
+        # The Intel pool avoids the shortage of Apple silicon runners.
+        runner: [macos-26-intel, xcode-27]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
