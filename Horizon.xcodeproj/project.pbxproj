@@ -4,12 +4,76 @@
 	classes = {};
 	objectVersion = 77;
 	objects = {
+		A00000000000000000000007 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = HorizonUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A00000000000000000000008 /* HorizonUITests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = HorizonUITests; sourceTree = "<group>"; };
+		A00000000000000000000018 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A00000000000000000000019 = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A0000000000000000000001A = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A00000000000000000000032 /* HorizonUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A00000000000000000000053;
+			buildPhases = (A00000000000000000000018, A00000000000000000000019, A0000000000000000000001A);
+			buildRules = ();
+			dependencies = (A00000000000000000000043);
+			fileSystemSynchronizedGroups = (A00000000000000000000008);
+			name = HorizonUITests;
+			productName = HorizonUITests;
+			productReference = A00000000000000000000007;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		A00000000000000000000042 = {isa = PBXContainerItemProxy; containerPortal = A00000000000000000000060; proxyType = 1; remoteGlobalIDString = A00000000000000000000030; remoteInfo = Horizon; };
+		A00000000000000000000043 = {isa = PBXTargetDependency; target = A00000000000000000000030; targetProxy = A00000000000000000000042; };
+		A00000000000000000000076 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.rainmaker07.horizon.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = Horizon;
+			};
+			name = Debug;
+		};
+		A00000000000000000000077 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.rainmaker07.horizon.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = Horizon;
+			};
+			name = Release;
+		};
+		A00000000000000000000053 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (A00000000000000000000076, A00000000000000000000077);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		A00000000000000000000001 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Horizon.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A00000000000000000000002 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = HorizonTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A00000000000000000000003 /* Horizon */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Horizon; sourceTree = "<group>"; };
 		A00000000000000000000004 /* HorizonTests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = HorizonTests; sourceTree = "<group>"; };
-		A00000000000000000000005 = {isa = PBXGroup; children = (A00000000000000000000003, A00000000000000000000004, A00000000000000000000006); sourceTree = "<group>"; };
-		A00000000000000000000006 /* Products */ = {isa = PBXGroup; children = (A00000000000000000000001, A00000000000000000000002); name = Products; sourceTree = "<group>"; };
+		A00000000000000000000005 = {isa = PBXGroup; children = (A00000000000000000000003, A00000000000000000000004, A00000000000000000000008, A00000000000000000000006); sourceTree = "<group>"; };
+		A00000000000000000000006 /* Products */ = {isa = PBXGroup; children = (A00000000000000000000001, A00000000000000000000002, A00000000000000000000007); name = Products; sourceTree = "<group>"; };
 		A00000000000000000000010 = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -211,7 +275,7 @@
 			productRefGroup = A00000000000000000000006;
 			projectDirPath = "";
 			projectRoot = "";
-			targets = (A00000000000000000000030, A00000000000000000000031);
+			targets = (A00000000000000000000030, A00000000000000000000031, A00000000000000000000032);
 		};
 	};
 	rootObject = A00000000000000000000060;

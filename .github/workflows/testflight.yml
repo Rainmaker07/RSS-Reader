@@ -44,6 +44,32 @@ jobs:
           xcodebuild test -project Horizon.xcodeproj -scheme Horizon -destination "id=$UDID" \
             -derivedDataPath build/dd -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log \
             | grep -E 'error:|warning: |✘|✔ Test run|Test run|\*\* ' || { tail -60 build.log; exit 1; }
+      - name: Use the release build as a new user would
+        run: |
+          set -o pipefail
+          xcrun simctl uninstall "$UDID" com.rainmaker07.horizon || true
+          xcodebuild test -project Horizon.xcodeproj -scheme HorizonUI -configuration Release -destination "id=$UDID" \
+            -derivedDataPath build/ui -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO 2>&1 | tee ui.log \
+            | grep -E 'error:|Test Case|\*\* ' || { tail -60 ui.log; exit 1; }
+      - name: Show crash reports
+        if: always()
+        run: |
+          sleep 10
+          python3 - <<'PY'
+          import glob, json, os
+          files = sorted(glob.glob(os.path.expanduser("~/Library/Logs/DiagnosticReports/Horizon*.ips")))
+          print(len(files), "crash report(s)")
+          for path in files[-2:]:
+              body = json.loads(open(path).read().split("\n", 1)[1])
+              print("CRASH", os.path.basename(path), body.get("exception"), body.get("termination"))
+              for lines in (body.get("asi") or {}).values():
+                  print("CRASH message:", *lines)
+              images = body.get("usedImages", [])
+              frames = body.get("lastExceptionBacktrace") or body["threads"][body.get("faultingThread", 0)]["frames"]
+              for f in frames[:45]:
+                  image = images[f["imageIndex"]].get("name", "?") if "imageIndex" in f else "?"
+                  print("CRASH  ", image, f.get("symbol", hex(f.get("imageOffset", 0))), f.get("sourceFile", ""), f.get("sourceLine", ""))
+          PY
       - name: Take screenshots
         run: |
           mkdir -p shots
