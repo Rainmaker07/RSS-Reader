@@ -68,7 +68,7 @@ jobs:
           xcrun simctl io "$UDID" screenshot shots/4b-feeds-later.png
           shot 4c-feeds-again 12 -screen feeds
           shot 5-reader 10 -openFirst YES
-          shot 6-add 6 -screen feeds -showAdd YES
+          shot 6-add 15 -screen feeds -showAdd YES
           xcrun simctl ui "$UDID" appearance dark
           shot 7-today-dark 5
           shot 8-text-dark 10 -openFirst YES -showText YES

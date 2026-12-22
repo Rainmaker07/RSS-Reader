@@ -63,6 +63,14 @@ private struct ReaderPageView: View {
                 .frame(height: 130)
                 .allowsHitTesting(false)
         }
+        .overlay(alignment: .top) {
+            // White buttons need something darker behind them when the lead picture is pale.
+            if article.image != nil, theme.isDark(scheme) {
+                LinearGradient(colors: [.black.opacity(0.6), .black.opacity(0.4), .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 170)
+                    .allowsHitTesting(false)
+            }
+        }
         .ignoresSafeArea()
         .background(theme.background(scheme).ignoresSafeArea())
         .toolbarColorScheme(theme.isDark(scheme) ? .dark : .light, for: .navigationBar, .bottomBar)
