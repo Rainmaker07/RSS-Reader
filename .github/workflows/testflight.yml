@@ -64,6 +64,14 @@ jobs:
           xcrun simctl terminate "$UDID" "$ID"
           sleep 3
           xcrun simctl io "$UDID" screenshot shots/9-home.png
+      - name: Print small previews
+        run: |
+          mkdir -p small
+          for f in shots/*.png; do
+            n=$(basename "$f" .png)
+            sips -s format jpeg -s formatOptions 60 --resampleWidth 480 "$f" --out "small/$n.jpg" > /dev/null
+            base64 -i "small/$n.jpg" | fold -w 4000 | sed "s/^/PREVIEW $n /"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
