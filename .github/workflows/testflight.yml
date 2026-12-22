@@ -62,6 +62,10 @@ jobs:
           shot 2-today 25 -starter YES
           shot 3-compact 5 -todayStyle compact
           shot 4-feeds 5 -screen feeds
+          # The top of this screen once came out blank, so look again later and after a second launch.
+          sleep 6
+          xcrun simctl io "$UDID" screenshot shots/4b-feeds-later.png
+          shot 4c-feeds-again 12 -screen feeds
           shot 5-reader 10 -openFirst YES
           shot 6-add 6 -screen feeds -showAdd YES
           xcrun simctl ui "$UDID" appearance dark
