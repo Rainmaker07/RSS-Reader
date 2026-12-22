@@ -1,0 +1,145 @@
+name: TestFlight
+
+on:
+  push:
+    branches: [main, claude/brave-faraday-adob2a]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testflight-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test and screenshots
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pick a simulator
+        run: |
+          xcodebuild -version
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          found = [(r, d) for r, ds in json.load(sys.stdin)["devices"].items() if "iOS" in r for d in ds if d["name"].startswith("iPhone")]
+          found.sort(key=lambda x: ([int(n) for n in x[0].split("iOS-")[1].split("-")], x[1]["name"].endswith("Pro")))
+          print(found[-1][0], found[-1][1]["name"], file=sys.stderr)
+          print(found[-1][1]["udid"])')
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"
+      - name: Run tests
+        run: |
+          set -o pipefail
+          xcodebuild test -project Horizon.xcodeproj -scheme Horizon -destination "id=$UDID" \
+            -derivedDataPath build/dd -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log \
+            | grep -E 'error:|warning: |✘|✔ Test run|Test run|\*\* ' || { tail -60 build.log; exit 1; }
+      - name: Take screenshots
+        run: |
+          mkdir -p shots
+          APP=build/dd/Build/Products/Debug-iphonesimulator/Horizon.app
+          ID=$(defaults read "$PWD/$APP/Info" CFBundleIdentifier)
+          xcrun simctl bootstatus "$UDID"
+          xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 || true
+          xcrun simctl uninstall "$UDID" "$ID" || true
+          xcrun simctl install "$UDID" "$APP"
+          shot() { # name, seconds to wait, launch arguments
+            local name=$1 wait=$2; shift 2
+            xcrun simctl launch --terminate-running-process "$UDID" "$ID" "$@"
+            sleep "$wait"
+            xcrun simctl io "$UDID" screenshot "shots/$name.png"
+          }
+          shot 1-welcome 8
+          shot 2-today 25 -starter YES
+          shot 3-compact 5 -todayStyle compact
+          shot 4-feeds 5 -screen feeds
+          shot 5-reader 10 -openFirst YES
+          shot 6-add 6 -screen feeds -showAdd YES
+          xcrun simctl ui "$UDID" appearance dark
+          shot 7-today-dark 5
+          shot 8-text-dark 10 -openFirst YES -showText YES
+          xcrun simctl terminate "$UDID" "$ID"
+          sleep 3
+          xcrun simctl io "$UDID" screenshot shots/9-home.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: shots
+          retention-days: 7
+
+  archive:
+    name: Build for iPhone
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Archive
+        env:
+          BUNDLE_ID: ${{ vars.BUNDLE_ID }}
+        run: |
+          set -o pipefail
+          # Signed later, when it is exported, so no certificate is needed here.
+          xcodebuild archive -project Horizon.xcodeproj -scheme Horizon -destination 'generic/platform=iOS' \
+            -archivePath build/Horizon.xcarchive CODE_SIGNING_ALLOWED=NO \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" ${BUNDLE_ID:+PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID"} 2>&1 \
+            | tee build.log | grep -E 'error:|warning: |\*\* ' || { tail -60 build.log; exit 1; }
+          plutil -p build/Horizon.xcarchive/Products/Applications/Horizon.app/Info.plist
+          tar -C build -czf archive.tgz Horizon.xcarchive
+      - uses: actions/upload-artifact@v4
+        with:
+          name: archive
+          path: archive.tgz
+          retention-days: 7
+
+  upload:
+    name: Send to TestFlight
+    needs: [test, archive]
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - name: Check for Apple keys
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          missing=0
+          for name in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8 APPLE_TEAM_ID; do
+            [ -n "${!name}" ] || { echo "::error::Add the repository secret $name, then choose Re-run failed jobs."; missing=1; }
+          done
+          exit $missing
+      - uses: actions/download-artifact@v4
+        with:
+          name: archive
+      - name: Sign and upload
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          KEY="$RUNNER_TEMP/key.p8"
+          trap 'rm -f "$KEY"' EXIT
+          (umask 077; printf '%s\n' "$ASC_KEY_P8" > "$KEY")
+          tar -xzf archive.tgz
+          cat > export.plist <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>teamID</key><string>$APPLE_TEAM_ID</string>
+            <key>testFlightInternalTestingOnly</key><true/>
+            <key>manageAppVersionAndBuildNumber</key><true/>
+            <key>uploadSymbols</key><true/>
+          </dict></plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath Horizon.xcarchive -exportOptionsPlist export.plist -exportPath out \
+            -allowProvisioningUpdates -authenticationKeyPath "$KEY" \
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"

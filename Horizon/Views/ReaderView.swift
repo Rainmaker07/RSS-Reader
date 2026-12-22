@@ -1,0 +1,249 @@
+import SafariServices
+import SwiftData
+import SwiftUI
+import WebKit
+
+struct ReaderView: View {
+    @State private var route: ReaderRoute
+    init(route: ReaderRoute) { _route = State(initialValue: route) }
+
+    var body: some View {
+        ReaderPageView(uid: route.uids[route.index],
+                       next: route.index + 1 < route.uids.count ? { route.index += 1 } : nil)
+            .id(route.index)
+    }
+}
+
+private struct ReaderPageView: View {
+    var next: (() -> Void)?
+
+    @Environment(Library.self) private var library
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Query private var matches: [Article]
+    @AppStorage("readerTheme") private var theme = ReaderTheme.auto
+    @AppStorage("readerFont") private var font = ReaderFont.serif
+    @AppStorage("readerSize") private var size = 19.0
+    @State private var showsText = false
+    @State private var link: WebLink?
+
+    init(uid: String, next: (() -> Void)?) {
+        self.next = next
+        _matches = Query(filter: #Predicate<Article> { $0.uid == uid })
+    }
+
+    var body: some View {
+        Group {
+            if let article = matches.first {
+                page(article)
+            } else {
+                ContentUnavailableView("This story is no longer available", systemImage: "doc")
+            }
+        }
+        .toolbarVisibility(.hidden, for: .tabBar)
+    }
+
+    private func page(_ article: Article) -> some View {
+        // Reading the type size here rebuilds the styles when it changes.
+        let _ = typeSize
+        return ArticleWebView(uid: article.uid, css: ReaderPage.css(theme: theme, font: font, size: size),
+                              html: { ReaderPage.html(for: article, css: $0) },
+                              base: article.linkURL, hasHero: article.image != nil) { url in
+            if ["http", "https"].contains(url.scheme?.lowercased()) {
+                link = WebLink(url: url, reader: false)
+            } else if url.scheme == "mailto" {
+                UIApplication.shared.open(url)
+            }
+        }
+        .ignoresSafeArea()
+        .background(theme.background(scheme).ignoresSafeArea())
+        .toolbarColorScheme(theme.isDark(scheme) ? .dark : .light, for: .navigationBar, .bottomBar)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu("More", systemImage: "ellipsis") {
+                    Button(article.isRead ? "Mark as unread" : "Mark as read",
+                           systemImage: article.isRead ? "circle.fill" : "checkmark") {
+                        library.markRead([article], !article.isRead)
+                    }
+                    if let url = article.linkURL {
+                        Button("Open website", systemImage: "safari") { link = WebLink(url: url, reader: false) }
+                    }
+                }
+            }
+            ToolbarItemGroup(placement: .bottomBar) {
+                Button(article.isSaved ? "Remove from Saved" : "Save", systemImage: article.isSaved ? "bookmark.fill" : "bookmark") {
+                    library.toggleSaved(article)
+                }
+                .sensoryFeedback(.selection, trigger: article.isSaved)
+                if let url = article.linkURL {
+                    // For feeds that only send a teaser.
+                    Button("Read full story", systemImage: "text.page") { link = WebLink(url: url, reader: true) }
+                }
+                Button("Text options", systemImage: "textformat.size") { showsText = true }
+                if let url = article.linkURL { ShareLink(item: url) }
+            }
+            ToolbarSpacer(.flexible, placement: .bottomBar)
+            ToolbarItem(placement: .bottomBar) {
+                Button("Next story", systemImage: "chevron.right") { next?() }.disabled(next == nil)
+            }
+        }
+        .sheet(isPresented: $showsText) {
+            TextOptionsView(theme: $theme, font: $font, size: $size)
+        }
+        .fullScreenCover(item: $link) { SafariView(link: $0).ignoresSafeArea() }
+        .onAppear {
+            library.markRead([article])
+            #if DEBUG
+            if Demo.showText { showsText = true }
+            #endif
+        }
+    }
+}
+
+struct TextOptionsView: View {
+    @Binding var theme: ReaderTheme
+    @Binding var font: ReaderFont
+    @Binding var size: Double
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 18) {
+                HStack {
+                    Text("Text options").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Button("Close", systemImage: "xmark") { dismiss() }
+                        .labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.large)
+                }
+                HStack(spacing: 14) {
+                    Text("A").font(.system(size: 16, design: .serif)).accessibilityHidden(true)
+                    Slider(value: $size, in: 15...27, step: 1) { Text("Text size") }.tint(.signal)
+                    Text("A").font(.system(size: 27, design: .serif)).accessibilityHidden(true)
+                }
+                HStack(spacing: 6) {
+                    ForEach(ReaderFont.allCases) { option in
+                        Button { font = option } label: {
+                            VStack(spacing: 2) {
+                                Text("Aa").font(.system(.title2, design: option.design, weight: .semibold))
+                                Text(option.name).font(.caption).lineLimit(1).minimumScaleFactor(0.7)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 62)
+                            .background(font == option ? Color.primary.opacity(0.12) : .clear, in: .rect(cornerRadius: 16))
+                            .contentShape(.rect)
+                        }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("\(option.name) font")
+                        .accessibilityAddTraits(font == option ? [.isButton, .isSelected] : .isButton)
+                    }
+                }
+                HStack(spacing: 8) {
+                    ForEach(ReaderTheme.allCases) { option in
+                        Button { theme = option } label: {
+                            Text(option.name).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
+                                .foregroundStyle(option.ink(scheme))
+                                .frame(maxWidth: .infinity, minHeight: 48)
+                                .background(option.background(scheme), in: .rect(cornerRadius: 16))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 16)
+                                        .strokeBorder(theme == option ? Color.signal : Color.primary.opacity(0.15),
+                                                      lineWidth: theme == option ? 2.5 : 1)
+                                }
+                        }
+                        .accessibilityLabel("\(option.name) theme")
+                        .accessibilityAddTraits(theme == option ? .isSelected : [])
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .padding(20)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .presentationDetents([.height(320), .medium])
+        .presentationBackgroundInteraction(.enabled(upThrough: .height(320)))
+    }
+}
+
+struct WebLink: Identifiable {
+    var url: URL
+    var reader: Bool
+    var id: String { url.absoluteString }
+}
+
+private struct SafariView: UIViewControllerRepresentable {
+    var link: WebLink
+    func makeUIViewController(context: Context) -> SFSafariViewController {
+        let config = SFSafariViewController.Configuration()
+        config.entersReaderIfAvailable = link.reader
+        return SFSafariViewController(url: link.url, configuration: config)
+    }
+    func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
+}
+
+private struct ArticleWebView: UIViewRepresentable {
+    var uid: String
+    var css: String
+    var html: (String) -> String
+    var base: URL?
+    var hasHero: Bool
+    var onLink: (URL) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.defaultWebpagePreferences.allowsContentJavaScript = false
+        let view = WKWebView(frame: .zero, configuration: config)
+        view.isOpaque = false
+        view.backgroundColor = .clear
+        view.navigationDelegate = context.coordinator
+        return view
+    }
+
+    func updateUIView(_ view: WKWebView, context: Context) {
+        let c = context.coordinator
+        c.onLink = onLink
+        // Lead pictures run up behind the glass buttons.
+        view.scrollView.contentInsetAdjustmentBehavior = hasHero ? .never : .always
+        if c.uid != uid {
+            c.uid = uid
+            c.css = css
+            c.isLoading = true
+            view.loadHTMLString(html(css), baseURL: base)
+        } else if c.css != css {
+            c.css = css
+            if !c.isLoading { c.applyStyles(view) }
+        }
+    }
+
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        var uid: String?
+        var css = ""
+        var isLoading = false
+        var onLink: (URL) -> Void = { _ in }
+
+        /// Swaps the stylesheet in place so changing text size keeps your spot.
+        func applyStyles(_ view: WKWebView) {
+            view.callAsyncJavaScript("document.getElementById('reader').textContent = css",
+                                     arguments: ["css": css], in: nil, in: .defaultClient)
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            isLoading = false
+            applyStyles(webView)
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                     decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+            if action.navigationType == .linkActivated {
+                if let url = action.request.url { onLink(url) }
+                decisionHandler(.cancel)
+            } else {
+                // Only the page we built may load; redirects and frames may not.
+                decisionHandler(isLoading && action.targetFrame?.isMainFrame == true ? .allow : .cancel)
+            }
+        }
+    }
+}

@@ -1,0 +1,178 @@
+import Foundation
+import Observation
+import SwiftData
+
+/// Owns every change to feeds and stories.
+@MainActor
+@Observable
+final class Library {
+    private(set) var isRefreshing = false
+    @ObservationIgnored let context: ModelContext
+    @ObservationIgnored private var lastRefresh: Date?
+
+    init(context: ModelContext) { self.context = context }
+
+    var feeds: [Feed] { (try? context.fetch(FetchDescriptor<Feed>(sortBy: [SortDescriptor(\.title)]))) ?? [] }
+
+    func feed(at url: String) -> Feed? {
+        try? context.fetch(FetchDescriptor<Feed>(predicate: #Predicate { $0.url == url })).first
+    }
+
+    @discardableResult
+    func subscribe(to found: FoundFeed, folder: String) -> Feed {
+        let url = found.url.absoluteString
+        if let existing = feed(at: url) { return existing }
+        let feed = Feed(url: url, title: found.feed.title, siteURL: found.feed.siteURL, folder: folder)
+        context.insert(feed)
+        merge(found.feed, into: feed)
+        feed.lastRefreshed = .now
+        save()
+        return feed
+    }
+
+    /// Returns how many feeds were new.
+    func importFeeds(_ entries: [OPML.Entry]) -> Int {
+        var known = Set(feeds.map(\.url))
+        var added = 0
+        for entry in entries where FeedClient.normalize(entry.url) != nil && known.insert(entry.url).inserted {
+            context.insert(Feed(url: entry.url, title: entry.title, siteURL: entry.siteURL, folder: entry.folder))
+            added += 1
+        }
+        save()
+        return added
+    }
+
+    func exportFeeds() -> String {
+        OPML.write(feeds.map { .init(title: $0.title, url: $0.url, siteURL: $0.siteURL, folder: $0.folder) })
+    }
+
+    func rename(_ feed: Feed, to title: String) {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return }
+        feed.title = title
+        for article in feed.articles ?? [] { article.feedTitle = title }
+        save()
+    }
+
+    func move(_ feed: Feed, to folder: String) {
+        feed.folder = folder.trimmingCharacters(in: .whitespacesAndNewlines)
+        save()
+    }
+
+    /// Saved stories outlive the feed they came from.
+    func unsubscribe(_ feed: Feed) {
+        for article in feed.articles ?? [] where article.isSaved { article.feed = nil }
+        save()
+        context.delete(feed)
+        save()
+    }
+
+    func markRead(_ articles: [Article], _ read: Bool = true) {
+        for article in articles where article.isRead != read { article.isRead = read }
+        save()
+    }
+
+    func toggleSaved(_ article: Article) {
+        article.isSaved.toggle()
+        save()
+    }
+
+    func refreshIfStale() async {
+        if let lastRefresh, Date.now.timeIntervalSince(lastRefresh) < 15 * 60 { return }
+        await refreshAll()
+    }
+
+    func refreshAll() async {
+        guard !isRefreshing else { return }
+        isRefreshing = true
+        defer { isRefreshing = false }
+
+        struct Job: Sendable { var url: URL; var key: String; var etag: String?; var lastModified: String? }
+        var queue = feeds.compactMap { feed in
+            URL(string: feed.url).map { Job(url: $0, key: feed.url, etag: feed.etag, lastModified: feed.lastModified) }
+        }
+        typealias Outcome = (key: String, result: Swift.Result<FeedClient.Result, Error>)
+        await withTaskGroup(of: Outcome.self) { group in
+            func startNext() {
+                guard let job = queue.popLast() else { return }
+                group.addTask {
+                    do {
+                        return (job.key, .success(try await FeedClient.refresh(job.url, etag: job.etag, lastModified: job.lastModified)))
+                    } catch {
+                        return (job.key, .failure(error))
+                    }
+                }
+            }
+            for _ in 0..<6 { startNext() }
+            while let outcome = await group.next() {
+                apply(outcome.result, to: outcome.key)
+                startNext()
+            }
+        }
+        lastRefresh = .now
+        save()
+    }
+
+    private func apply(_ result: Swift.Result<FeedClient.Result, Error>, to key: String) {
+        // The feed may have been removed while its request was in flight.
+        guard let feed = feed(at: key) else { return }
+        switch result {
+        case .success(.unchanged):
+            feed.lastError = nil
+            feed.lastRefreshed = .now
+        case .success(.fresh(let parsed, let etag, let lastModified)):
+            merge(parsed, into: feed)
+            feed.etag = etag
+            feed.lastModified = lastModified
+            feed.lastError = nil
+            feed.lastRefreshed = .now
+        case .failure(let error):
+            if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
+            feed.lastError = error.localizedDescription
+        }
+    }
+
+    /// Adds new stories and updates changed ones without touching read or saved state.
+    func merge(_ parsed: ParsedFeed, into feed: Feed, now: Date = .now) {
+        let key = feed.url
+        let isFirst = feed.lastRefreshed == nil
+        let stored = (try? context.fetch(FetchDescriptor<Article>(predicate: #Predicate { $0.feedURL == key }))) ?? []
+        var known = Dictionary(stored.map { ($0.uid, $0) }, uniquingKeysWith: { a, _ in a })
+        if feed.siteURL == nil { feed.siteURL = parsed.siteURL }
+
+        var current = Set<String>()
+        for item in parsed.items {
+            let uid = key + "|" + item.id
+            guard current.insert(uid).inserted else { continue }
+            let article: Article
+            if let existing = known[uid] {
+                article = existing
+            } else {
+                article = Article(uid: uid, feedURL: key, published: min(item.published ?? now, now))
+                // A new feed shouldn't arrive with years of unread stories.
+                article.isRead = isFirst && now.timeIntervalSince(article.published) > 14 * 86_400
+                context.insert(article)
+                known[uid] = article
+            }
+            if article.feed == nil { article.feed = feed }
+            article.feedTitle = feed.title
+            article.title = item.title
+            article.author = item.author
+            article.link = item.link
+            article.image = item.image
+            if article.html != item.html || article.text.isEmpty {
+                article.html = item.html
+                article.text = HTMLText.plain(item.html)
+                article.words = HTMLText.wordCount(article.text)
+            }
+        }
+        // Tidy up old read stories, but only once the publisher has dropped them,
+        // or they would come back as unread.
+        for article in stored where article.isRead && !article.isSaved && !current.contains(article.uid)
+            && now.timeIntervalSince(article.published) > 60 * 86_400 {
+            context.delete(article)
+        }
+    }
+
+    private func save() { try? context.save() }
+}
