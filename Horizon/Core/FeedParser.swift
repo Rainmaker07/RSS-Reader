@@ -7,6 +7,7 @@ struct ParsedItem: Sendable {
     var link: String?
     var html = ""
     var image: String?
+    var imageWidth = 0
     var published: Date?
 }
 
@@ -40,6 +41,9 @@ enum FeedParser {
             item.author = item.author.map(HTMLText.plain).flatMap { $0.isEmpty ? nil : $0 }
             return item
         }
+        // Some publishers list one story twice under different identifiers.
+        var seen = Set<String>()
+        feed.items = feed.items.filter { item in item.link.map { seen.insert($0 + "|" + item.title).inserted } ?? true }
         return feed
     }
 
@@ -181,14 +185,23 @@ private final class XMLFeedReader: NSObject, XMLParserDelegate {
             if a["type"]?.hasPrefix("image/") == true, item?.image == nil { item?.image = a["url"] }
         case "media:content":
             let isImage = a["medium"] == "image" || a["type"]?.hasPrefix("image/") == true
-            if isImage, item?.image == nil { item?.image = a["url"] }
+            if isImage { offer(a) }
         case "media:thumbnail":
-            if item?.image == nil { item?.image = a["url"] }
+            offer(a)
         case "content", "summary":
             if a["type"] == "xhtml" { xhtmlDepth = 1 }
         default:
             break
         }
+    }
+
+    /// Keeps the widest picture when a story lists several sizes.
+    private func offer(_ a: [String: String]) {
+        guard let url = a["url"] else { return }
+        let width = a["width"].flatMap { Int($0) } ?? 0
+        guard item?.image == nil || width > item?.imageWidth ?? 0 else { return }
+        item?.image = url
+        item?.imageWidth = width
     }
 
     func parser(_ parser: XMLParser, foundCharacters string: String) {

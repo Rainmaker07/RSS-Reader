@@ -50,7 +50,7 @@ struct FeedsView: View {
                         if !folder.isEmpty {
                             NavigationLink(value: StoryScope.folder(folder)) {
                                 HStack(spacing: 5) {
-                                    Text(folder).font(.title3.bold()).foregroundStyle(.primary)
+                                    Text(folder).font(.title3.bold()).foregroundStyle(Color.primary)
                                     Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.secondary)
                                 }
                             }

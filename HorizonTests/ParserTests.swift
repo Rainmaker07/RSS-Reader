@@ -64,6 +64,17 @@ struct ParserTests {
         #expect(feed.items[0].image == "https://example.com/t.jpg")
     }
 
+    @Test func dropsRepeatsAndPrefersWidePictures() throws {
+        let feed = try #require(parse("""
+        <rss xmlns:media="http://search.yahoo.com/mrss/"><channel><title>T</title>
+        <item><title>One</title><link>https://example.com/1</link><guid>1#0</guid><media:thumbnail width="240" url="https://example.com/s.jpg"/><media:content medium="image" width="1200" url="https://example.com/l.jpg"/></item>
+        <item><title>One</title><link>https://example.com/1</link><guid>1#1</guid></item>
+        <item><title>Two</title><link>https://example.com/1</link><guid>2</guid></item></channel></rss>
+        """))
+        #expect(feed.items.map(\.title) == ["One", "Two"])
+        #expect(feed.items[0].image == "https://example.com/l.jpg" && feed.items[0].imageWidth == 1200)
+    }
+
     @Test func rejectsWebPages() {
         #expect(parse("<!doctype html><html><body><p>Hello</p></body></html>") == nil)
         #expect(parse("{\"hello\":1}") == nil)

@@ -26,7 +26,8 @@ struct FeedMark: View {
     ]
 
     var body: some View {
-        let seed = url.unicodeScalars.reduce(UInt32(7)) { $0 &* 31 &+ $1.value }
+        let hash = url.unicodeScalars.reduce(UInt32(2_166_136_261)) { ($0 ^ $1.value) &* 16_777_619 }
+        let seed = (hash ^ (hash >> 15)) >> 4
         Text(title.first.map { String($0).uppercased() } ?? "•")
             .font(.system(size: size * 0.56, weight: .bold))
             .foregroundStyle(.white)

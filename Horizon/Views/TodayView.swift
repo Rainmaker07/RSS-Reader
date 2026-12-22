@@ -55,7 +55,7 @@ struct TodayView: View {
     private func list(_ stories: [Article]) -> some View {
         let uids = stories.map(\.uid)
         // Lead with the newest story that has a picture.
-        let lead = style == .pictures ? stories.firstIndex { $0.image != nil } : nil
+        let lead = style == .pictures ? stories.firstIndex(where: \.hasLargeImage) : nil
         let today = stories.indices.filter { stories[$0].published >= day && $0 != lead }
         let yesterday = stories.indices.filter { stories[$0].published < day && $0 != lead }
         return List {
@@ -90,7 +90,7 @@ struct TodayView: View {
                 StoryLink(article: article, route: .init(uids: uids, index: index)) {
                     if style == .compact {
                         CompactRow(article: article)
-                    } else if position % 6 == 5, article.image != nil {
+                    } else if position % 6 == 5, article.hasLargeImage {
                         LargeStory(article: article)
                     } else {
                         StoryRow(article: article)
@@ -167,7 +167,8 @@ struct WelcomeView: View {
             }
         }
         .listStyle(.plain)
-        .safeAreaInset(edge: .bottom) {
+        .toolbarVisibility(.hidden, for: .tabBar)
+        .safeAreaBar(edge: .bottom) {
             VStack(spacing: 10) {
                 Button {
                     _ = library.importFeeds(StarterFeed.all.filter { chosen.contains($0.id) }.map(\.entry))

@@ -82,7 +82,7 @@ enum ReaderPage {
         *{box-sizing:border-box}
         html{-webkit-text-size-adjust:100%}
         body{margin:0;background:var(--bg);color:var(--ink);font:\(Int(scaled))px/1.58 \(font.css);overflow-wrap:break-word}
-        .hero{display:block;width:100%;aspect-ratio:1.18;object-fit:cover}
+        .hero{display:block;width:100%;aspect-ratio:1.18;object-fit:cover;border-radius:0}
         main{padding:22px 24px 140px;max-width:720px;margin:0 auto}
         .meta{font:14px/1.4 -apple-system;color:var(--dim);display:flex;justify-content:space-between;gap:16px;margin:0 0 12px}
         h1{font-size:1.68em;line-height:1.16;letter-spacing:-.018em;margin:0 0 .3em;font-weight:650}

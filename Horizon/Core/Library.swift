@@ -140,6 +140,10 @@ final class Library {
         var known = Dictionary(stored.map { ($0.uid, $0) }, uniquingKeysWith: { a, _ in a })
         if feed.siteURL == nil { feed.siteURL = parsed.siteURL }
 
+        // The identifier can change while the story stays the same.
+        func story(_ link: String?, _ title: String) -> String? { link.map { $0 + "|" + title } }
+        let byStory = Dictionary(stored.compactMap { a in story(a.link, a.title).map { ($0, a) } }, uniquingKeysWith: { a, _ in a })
+
         var current = Set<String>()
         for item in parsed.items {
             let uid = key + "|" + item.id
@@ -147,6 +151,9 @@ final class Library {
             let article: Article
             if let existing = known[uid] {
                 article = existing
+            } else if let same = story(item.link, item.title).flatMap({ byStory[$0] }) {
+                current.insert(same.uid)
+                article = same
             } else {
                 article = Article(uid: uid, feedURL: key, published: min(item.published ?? now, now))
                 // A new feed shouldn't arrive with years of unread stories.
@@ -160,6 +167,7 @@ final class Library {
             article.author = item.author
             article.link = item.link
             article.image = item.image
+            article.imageWidth = item.imageWidth
             if article.html != item.html || article.text.isEmpty {
                 article.html = item.html
                 article.text = HTMLText.plain(item.html)

@@ -61,6 +61,16 @@ struct LibraryTests {
         #expect(article("a")?.isSaved == true && article("a")?.feed != nil)
     }
 
+    @Test func changedIdentifierDoesNotRepeatAStory() throws {
+        var story = item("1#0", title: "Same")
+        story.link = "https://example.com/1"
+        let feed = library.subscribe(to: found([story]), folder: "")
+        library.markRead(articles)
+        story.id = "1#1"
+        library.merge(found([story]).feed, into: feed)
+        #expect(articles.count == 1 && articles[0].isRead)
+    }
+
     @Test func importSkipsDuplicates() {
         let entry = OPML.Entry(title: "A", url: "https://a.example/feed", siteURL: nil, folder: "X")
         #expect(library.importFeeds([entry, entry]) == 1)

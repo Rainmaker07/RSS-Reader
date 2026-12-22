@@ -55,6 +55,14 @@ private struct ReaderPageView: View {
                 UIApplication.shared.open(url)
             }
         }
+        .overlay(alignment: .bottom) {
+            // Fades the text out so the glass buttons stay readable.
+            let paper = theme.background(scheme)
+            LinearGradient(stops: [.init(color: paper.opacity(0), location: 0), .init(color: paper.opacity(0.94), location: 0.5),
+                                   .init(color: paper, location: 1)], startPoint: .top, endPoint: .bottom)
+                .frame(height: 130)
+                .allowsHitTesting(false)
+        }
         .ignoresSafeArea()
         .background(theme.background(scheme).ignoresSafeArea())
         .toolbarColorScheme(theme.isDark(scheme) ? .dark : .light, for: .navigationBar, .bottomBar)

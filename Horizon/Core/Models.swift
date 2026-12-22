@@ -36,6 +36,8 @@ final class Article {
     var html: String = ""
     var text: String = ""
     var image: String?
+    /// Width the publisher declared, or 0 when unknown.
+    var imageWidth: Int = 0
     var published: Date = Date.now
     var words: Int = 0
     var isRead: Bool = false
@@ -52,6 +54,8 @@ final class Article {
 
     var linkURL: URL? { link.flatMap { URL(string: $0) } }
     var imageURL: URL? { image.flatMap { URL(string: $0) } }
+    /// Small thumbnails look blurry as a lead picture.
+    var hasLargeImage: Bool { image != nil && (imageWidth == 0 || imageWidth >= 600) }
     var minutes: Int { max(1, Int((Double(words) / 230).rounded())) }
 
     static let longReadWords = 1200
