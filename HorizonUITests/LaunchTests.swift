@@ -20,8 +20,14 @@ final class LaunchTests: XCTestCase {
         app.swipeUp()
         app.swipeUp()
         stay(app, seconds: 3, "after scrolling Today")
+        // The tab bar shrinks while scrolling down and returns on the way back up.
+        app.swipeDown()
+        app.swipeDown()
+        app.swipeDown()
         for tab in ["Feeds", "Saved", "Today"] {
-            app.tabBars.buttons[tab].firstMatch.tap()
+            let button = app.tabBars.buttons[tab].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 10), "No \(tab) tab")
+            button.tap()
             stay(app, seconds: 4, "on the \(tab) tab")
         }
     }
