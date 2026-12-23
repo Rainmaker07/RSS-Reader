@@ -72,6 +72,17 @@ struct LibraryTests {
         #expect(a.minutes == 2)
     }
 
+    @Test func cutsThePageFooterAtTheCommentCount() {
+        let story = "<p>\(String(repeating: "word ", count: 200))</p><p>Readers left 16 comments on it.</p>"
+        let footer = "<div><a href='/c'><span>16</span> Comments</a></div><p>Follow topics and authors</p><ul><li>Someone</li><li></li></ul>"
+        let cut = ReaderPage.removePageFooter(from: story + footer)
+        #expect(cut.contains("Readers left 16 comments"))
+        #expect(!cut.contains("Follow topics"))
+        #expect(!cut.contains("<span>16</span>"))
+        let above = "<p><a href='/c'>16 Comments</a></p>" + story
+        #expect(ReaderPage.removePageFooter(from: above) == above)
+    }
+
     @Test func leavesCommentaryOnOtherSitesAlone() {
         let elsewhere = URL(string: "https://www.apple.com/news")!
         #expect(!FullText.shouldFetch(link: elsewhere, feedWords: 200, siteURL: "https://daringfireball.net/"))
