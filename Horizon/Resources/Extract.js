@@ -4,18 +4,61 @@
 const wordsIn = text => (text.match(/\S+/g) || []).length;
 const linkWords = e => [...e.querySelectorAll('a')].reduce((n, a) => n + wordsIn(a.textContent), 0);
 
-const page = document.cloneNode(true);
-// Icons lose the page's sizing and would fill the screen. Only the live page knows how big they are.
-const drawings = [...page.querySelectorAll('svg')];
-[...document.querySelectorAll('svg')].map(e => e.getBoundingClientRect())
-    .forEach((box, i) => { if (box.width < 120 || box.height < 60) drawings[i].remove(); });
-// Readability can mistake a site's menu trail for the start of the story.
-page.querySelectorAll('nav, [role="navigation"], [class*="breadcrumb" i], [id*="breadcrumb" i], [aria-label*="breadcrumb" i]')
-    .forEach(e => { if (e !== page.body && !e.querySelector('article, h1')) e.remove(); });
+const live = [...document.querySelectorAll('*')];
 
-const found = new Readability(page, { serializer: e => e }).parse();
-if (!found || !found.content) return null;
-const story = found.content;
+// Runs Readability on a copy. `groups` lists elements to join first, by position.
+const read = groups => {
+    const page = document.cloneNode(true);
+    const all = [...page.querySelectorAll('*')];
+    all.forEach((e, i) => e.setAttribute('data-horizon', i));
+    for (const [first, ...rest] of groups) {
+        for (const i of rest) {
+            all[first].append(...all[i].childNodes);
+            all[i].remove();
+        }
+    }
+    live.forEach((e, i) => {
+        // Icons lose the page's sizing and would fill the screen. Only the live page knows how big they are.
+        if (e.localName !== 'svg') return;
+        const box = e.getBoundingClientRect();
+        if (box.width < 120 || box.height < 60) all[i].remove();
+    });
+    // Readability can mistake a site's menu trail for the start of the story.
+    page.querySelectorAll('nav, [role="navigation"], [class*="breadcrumb" i], [id*="breadcrumb" i], [aria-label*="breadcrumb" i]')
+        .forEach(e => { if (e !== page.body && !e.querySelector('article, h1')) e.remove(); });
+    const found = new Readability(page, { serializer: e => e }).parse();
+    return found && found.content;
+};
+
+let story = read([]);
+if (!story) return null;
+
+// Some sites split a story into several blocks with adverts between them, and
+// Readability may keep only one. Join blocks that look like the ones it chose.
+const isLong = e => e.localName === 'p' && wordsIn(e.textContent) >= 15;
+const kept = new Set([...story.querySelectorAll('[data-horizon]')].map(e => Number(e.dataset.horizon)));
+const position = new Map(live.map((e, i) => [e, i]));
+const scope = e => e.closest('article, main, [role="main"]');
+const isAlike = (a, b) => {
+    const shared = [...a.classList].filter(c => b.classList.contains(c)).length;
+    return a.localName === b.localName && shared > 0 && shared * 2 >= Math.min(a.classList.length, b.classList.length);
+};
+const blocks = live.filter(e => [...e.children].some(isLong));
+const joined = new Set();
+const groups = [];
+for (const block of blocks) {
+    if (joined.has(block) || ![...block.children].some(c => isLong(c) && kept.has(position.get(c)))) continue;
+    const group = blocks.filter(e => e === block || !joined.has(e) && isAlike(e, block) && scope(e) === scope(block)
+        && !e.contains(block) && !block.contains(e));
+    if (!group.some(e => [...e.children].some(c => isLong(c) && !kept.has(position.get(c))))) continue;
+    group.forEach(e => joined.add(e));
+    groups.push(group.map(e => position.get(e)));
+}
+if (groups.length) {
+    const whole = read(groups);
+    if (whole && wordsIn(whole.textContent) > wordsIn(story.textContent)) story = whole;
+}
+[story, ...story.querySelectorAll('[data-horizon]')].forEach(e => e.removeAttribute('data-horizon'));
 
 // A line that is only about comments ("16 Comments", "View comments") starts the
 // page's footer: cut from there. The same line above the story stays, and so do
