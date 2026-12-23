@@ -129,6 +129,13 @@ final class Library {
         guard FullText.isFuller(words: full.words, than: article.words), isOutdated || full.words > article.fullWords,
               FullText.isAbout(teaser, page: full.page ?? HTMLText.plain(full.html)) else {
             nothingMore.insert(article.uid)
+            // An older, messier copy is worse than what the feed sent.
+            if isOutdated, article.fullHTML != nil {
+                article.fullHTML = nil
+                article.fullWords = 0
+                article.fullImage = nil
+                save()
+            }
             return
         }
         article.fullHTML = full.html

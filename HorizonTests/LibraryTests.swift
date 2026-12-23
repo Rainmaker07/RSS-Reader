@@ -94,6 +94,21 @@ struct LibraryTests {
         #expect(!full.html.contains("data-horizon"))
     }
 
+    @Test func startsTheStoryWhereTheFeedDoes() async throws {
+        let filler = String(repeating: "Words that make up a long enough story. ", count: 8)
+        let dek = "<p>To win a bet the maker drove one straight to a buyer at home.</p>"
+        let opening = "A new cab drove itself to the home of a buyer in the city today."
+        let page = "<html><head><title>Cab</title></head><body><article><h1>Cab</h1>\(dek)\(dek)<p>by Sam Writer</p><p>Dec 23, 2026</p><p>Sam Writer</p><p>is an editor with many years of experience who covers cars, trains and planes for the site.</p><p>\(opening) \(filler)</p><p>\(filler)</p><p>\(filler)</p></article></body></html>"
+        let full = try #require(await PageLoader.article(in: page, baseURL: URL(string: "https://example.com/cab"), feed: "<p>\(opening)</p>", title: "Cab"))
+        let text = HTMLText.plain(full.html)
+        #expect(text.hasPrefix("A new cab drove itself"))
+        // Without a feed line to go by, repeats and bylines still go.
+        let loose = try #require(await PageLoader.article(in: page, baseURL: URL(string: "https://example.com/cab")))
+        let other = HTMLText.plain(loose.html)
+        #expect(other.components(separatedBy: "To win a bet").count == 2)
+        #expect(!other.contains("by Sam Writer") && !other.contains("Dec 23, 2026"))
+    }
+
     @Test func keepsEveryLineTheFeedHad() async throws {
         let filler = String(repeating: "Words that make up a long enough story. ", count: 8)
         let page = "<html><head><title>Fox</title></head><body><article><h1>Fox</h1><p>The council voted on Tuesday to close the old bridge. \(filler)</p><p>Work starts in the spring of next year. \(filler)</p><p>\(filler)</p></article></body></html>"

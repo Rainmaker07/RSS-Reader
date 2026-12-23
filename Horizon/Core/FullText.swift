@@ -14,7 +14,7 @@ struct FullArticle: Sendable {
 enum FullText {
     static let settingKey = "fullText"
     /// Raise this when Extract.js improves, so stories already read are cleaned up too.
-    static let version = 4
+    static let version = 5
 
     static func shouldFetch(link: URL, feedWords: Int, siteURL: String) -> Bool {
         guard ["http", "https"].contains(link.scheme?.lowercased()) else { return false }

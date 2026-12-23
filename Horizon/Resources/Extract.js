@@ -81,6 +81,56 @@ for (const e of story.querySelectorAll('p, div, section, footer, a, span, button
     break;
 }
 
+
+// A page often puts a summary, byline, date, pictures and the writer's life story
+// above the article. The feed shows where the article really begins.
+const wordList = text => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+const blockTags = 'p, div, li, h1, h2, h3, h4, h5, h6, blockquote, pre, td';
+const spaced = e => {
+    const copy = e.cloneNode(true);
+    copy.querySelectorAll(blockTags + ', br').forEach(b => b.after(' '));
+    return ' ' + wordList(copy.textContent).join(' ') + ' ';
+};
+const source = new DOMParser().parseFromString(feed, 'text/html').body;
+source.querySelectorAll('figure, table, script, style, figcaption, h1, button').forEach(e => e.remove());
+let lines = [...source.querySelectorAll(blockTags)].filter(e => !e.querySelector(blockTags));
+if (!lines.length && source.textContent.trim()) {
+    const p = source.ownerDocument.createElement('p');
+    p.append(...source.childNodes);
+    source.append(p);
+    lines = [p];
+}
+const isNote = text => commentLine.test(text)
+    || /^\d+ min(ute)?s? read$|^(continue reading|read (the )?(full|rest|more))\b|appeared first on/i.test(text);
+const leafBlocks = () => [...story.querySelectorAll(blockTags)].filter(e => !e.querySelector(blockTags));
+const cutBefore = e => {
+    const range = story.ownerDocument.createRange();
+    range.selectNodeContents(story);
+    range.setEndBefore(e);
+    if (wordsIn(range.toString()) < 250) range.deleteContents();
+};
+const first = lines.map(e => e.textContent.replace(/\s+/g, ' ').trim()).find(t => wordList(t).length >= 8 && !isNote(t));
+const start = first && leafBlocks().find(e => spaced(e).includes(' ' + wordList(first).slice(0, 6).join(' ') + ' '));
+if (start) cutBefore(start);
+
+// Some pages say the same thing twice, once for wide screens and once for phones.
+let above = '';
+for (const e of leafBlocks()) {
+    const list = wordList(e.textContent);
+    const text = list.join(' ');
+    if (!text) continue;
+    if (text === above && list.length >= 8 && list.length < 50) e.remove();
+    above = text;
+}
+// Short lines above the first real paragraph are bylines, dates and credits.
+const body = leafBlocks().find(e => e.localName === 'p' && wordsIn(e.textContent) >= 15);
+if (body) {
+    for (const e of leafBlocks()) {
+        if (e === body) break;
+        if (e.matches('p, div') && wordsIn(e.textContent) < 8 && !e.querySelector('img, video, svg')) e.remove();
+    }
+}
+
 story.querySelectorAll('button, input, select, textarea, dialog').forEach(e => e.remove());
 // Notes meant only for screen readers on the original page.
 story.querySelectorAll('a span').forEach(e => { if (/^\s*\(?opens (in )?(a )?new (tab|window)\)?\s*$/i.test(e.textContent)) e.remove(); });
@@ -101,13 +151,6 @@ story.querySelectorAll('ul, ol').forEach(e => { if (!e.children.length) e.remove
 // Nothing the reader is already looking at may disappear: whatever the feed had
 // that the page's story lacks goes back in, after the line it used to follow.
 // `feed` and `title` are the feed's own HTML and headline.
-const wordList = text => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
-const blockTags = 'p, div, li, h1, h2, h3, h4, h5, h6, blockquote, pre, td';
-const spaced = e => {
-    const copy = e.cloneNode(true);
-    copy.querySelectorAll(blockTags + ', br').forEach(b => b.after(' '));
-    return ' ' + wordList(copy.textContent).join(' ') + ' ';
-};
 const own = story.textContent.replace(/\s+/g, ' ').trim();
 const whole = spaced(story);
 // Six words in a row count, so a line the publisher has since edited isn't doubled.
@@ -118,15 +161,6 @@ const runIn = (list, text) => {
     }
     return null;
 };
-const source = new DOMParser().parseFromString(feed, 'text/html').body;
-source.querySelectorAll('figure, table, script, style, figcaption, h1, button').forEach(e => e.remove());
-let lines = [...source.querySelectorAll(blockTags)].filter(e => !e.querySelector(blockTags));
-if (!lines.length && source.textContent.trim()) {
-    const p = source.ownerDocument.createElement('p');
-    p.append(...source.childNodes);
-    source.append(p);
-    lines = [p];
-}
 const heading = wordList(title).join(' ');
 let previous = null;
 let added = null;
