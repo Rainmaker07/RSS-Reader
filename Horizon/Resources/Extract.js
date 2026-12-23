@@ -98,5 +98,63 @@ if (opening) {
 story.querySelectorAll('li').forEach(e => { if (!e.textContent.trim() && !e.querySelector('img, video')) e.remove(); });
 story.querySelectorAll('ul, ol').forEach(e => { if (!e.children.length) e.remove(); });
 
+// Nothing the reader is already looking at may disappear: whatever the feed had
+// that the page's story lacks goes back in, after the line it used to follow.
+// `feed` and `title` are the feed's own HTML and headline.
+const wordList = text => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+const blockTags = 'p, div, li, h1, h2, h3, h4, h5, h6, blockquote, pre, td';
+const spaced = e => {
+    const copy = e.cloneNode(true);
+    copy.querySelectorAll(blockTags + ', br').forEach(b => b.after(' '));
+    return ' ' + wordList(copy.textContent).join(' ') + ' ';
+};
+const own = story.textContent.replace(/\s+/g, ' ').trim();
+const whole = spaced(story);
+// Six words in a row count, so a line the publisher has since edited isn't doubled.
+const runIn = (list, text) => {
+    for (let i = 0; i === 0 || i + 6 <= list.length; i++) {
+        const run = list.slice(i, i + 6).join(' ');
+        if (text.includes(' ' + run + ' ')) return run;
+    }
+    return null;
+};
+const source = new DOMParser().parseFromString(feed, 'text/html').body;
+source.querySelectorAll('figure, table, script, style, figcaption, h1, button').forEach(e => e.remove());
+let lines = [...source.querySelectorAll(blockTags)].filter(e => !e.querySelector(blockTags));
+if (!lines.length && source.textContent.trim()) {
+    const p = source.ownerDocument.createElement('p');
+    p.append(...source.childNodes);
+    source.append(p);
+    lines = [p];
+}
+const heading = wordList(title).join(' ');
+let previous = null;
+let added = null;
+for (const line of lines) {
+    const text = line.textContent.replace(/\s+/g, ' ').trim();
+    const list = wordList(text);
+    if (list.length < 3 || heading.startsWith(list.join(' ')) || commentLine.test(text)
+        || /^\d+ min(ute)?s? read$|^(continue reading|read (the )?(full|rest|more))\b|appeared first on/i.test(text)) continue;
+    const run = runIn(list, whole);
+    if (run) { previous = run; added = null; continue; }
+    const copy = story.ownerDocument.importNode(line, true);
+    const wrapper = line.localName === 'li' ? 'ul' : line.parentElement.localName === 'blockquote' ? 'blockquote' : null;
+    let block = copy;
+    if (wrapper) {
+        block = story.ownerDocument.createElement(wrapper);
+        block.append(copy);
+    }
+    if (added) {
+        added.after(block);
+    } else if (previous) {
+        let spot = [...story.querySelectorAll(blockTags)].find(e => !e.querySelector(blockTags) && spaced(e).includes(' ' + previous + ' '));
+        spot = spot && (spot.closest('ul, ol, table') || spot);
+        if (spot && spot !== story) spot.after(block); else story.append(block);
+    } else {
+        story.prepend(block);
+    }
+    added = block;
+}
+
 const lead = document.querySelector('meta[property="og:image"], meta[name="og:image"]');
-return { html: story.innerHTML, image: lead ? new URL(lead.content, document.baseURI).href : '' };
+return { html: story.innerHTML, page: own, image: lead ? new URL(lead.content, document.baseURI).href : '' };

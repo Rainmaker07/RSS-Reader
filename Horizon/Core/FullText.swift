@@ -4,7 +4,9 @@ import WebKit
 struct FullArticle: Sendable {
     var html: String
     var image: String?
+    /// Counts only the page's own text, not lines added back from the feed.
     var words: Int
+    var page: String?
 }
 
 /// Reads the whole story from the publisher's own page, for feeds that only send
@@ -12,7 +14,7 @@ struct FullArticle: Sendable {
 enum FullText {
     static let settingKey = "fullText"
     /// Raise this when Extract.js improves, so stories already read are cleaned up too.
-    static let version = 3
+    static let version = 4
 
     static func shouldFetch(link: URL, feedWords: Int, siteURL: String) -> Bool {
         guard ["http", "https"].contains(link.scheme?.lowercased()) else { return false }
@@ -35,29 +37,6 @@ enum FullText {
     /// hold clearly more than the feed did.
     static func isFuller(words: Int, than feedWords: Int) -> Bool {
         words > feedWords * 13 / 10 + 50
-    }
-
-    /// Paragraphs that open the feed's version but aren't in the full story, such as
-    /// a summary. Without them, text already on screen would vanish when it loads.
-    static func missingOpening(of feedHTML: String, title: String, in fullHTML: String) -> [String] {
-        func words(_ s: String) -> [String] {
-            s.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
-        }
-        let full = " " + words(HTMLText.plain(fullHTML)).joined(separator: " ") + " "
-        let heading = words(title).joined(separator: " ")
-        var missing: [String] = []
-        for paragraph in HTMLText.paragraphs(feedHTML) {
-            // The last word may be cut short, as in "agree …".
-            let isCut = paragraph.hasSuffix("…") || paragraph.hasSuffix("...") || paragraph.hasSuffix("]")
-            let all = words(paragraph)
-            let start = (isCut ? all.dropLast() : all[...]).prefix(8).joined(separator: " ")
-            guard all.count >= 6 || HTMLText.unspacedCount(paragraph) >= 12, !heading.hasPrefix(start) else { continue }
-            if full.contains(" " + start) { break }
-            let isNotice = paragraph.range(of: #"(?i)^(read|continue|see|view)\b.{0,40}\b(full|more|rest|reading)\b|appeared first on"#,
-                                           options: .regularExpression) != nil
-            if !isNotice { missing.append(paragraph) }
-        }
-        return missing
     }
 
     /// Cookie notices, robot checks and home pages can stand in for the story.
@@ -88,19 +67,20 @@ final class PageLoader: NSObject, WKNavigationDelegate {
         view.navigationDelegate = self
     }
 
-    static func article(at url: URL) async -> FullArticle? {
+    /// `feed` and `title` are what the feed showed, so none of it gets lost.
+    static func article(at url: URL, feed: String = "", title: String = "") async -> FullArticle? {
         let loader = PageLoader()
         loader.view.load(URLRequest(url: url, timeoutInterval: 20))
-        return await loader.read()
+        return await loader.read(feed: feed, title: title)
     }
 
-    static func article(in html: String, baseURL: URL?) async -> FullArticle? {
+    static func article(in html: String, baseURL: URL?, feed: String = "", title: String = "") async -> FullArticle? {
         let loader = PageLoader()
         loader.view.loadHTMLString(html, baseURL: baseURL)
-        return await loader.read()
+        return await loader.read(feed: feed, title: title)
     }
 
-    private func read() async -> FullArticle? {
+    private func read(feed: String, title: String) async -> FullArticle? {
         defer { view.stopLoading() }
         do {
             // Some pages never stop loading adverts, so give up waiting after 15 seconds.
@@ -118,10 +98,12 @@ final class PageLoader: NSObject, WKNavigationDelegate {
             let script = try String(contentsOf: readability, encoding: .utf8) + "\n"
                 + String(contentsOf: extract, encoding: .utf8)
             // A separate world, so the page's own scripts can't interfere.
-            let result = try await view.callAsyncJavaScript(script, contentWorld: .defaultClient)
+            let result = try await view.callAsyncJavaScript(script, arguments: ["feed": feed, "title": title],
+                                                            contentWorld: .defaultClient)
             guard let found = result as? [String: Any], let html = found["html"] as? String else { return nil }
+            let page = found["page"] as? String ?? ""
             return FullArticle(html: html, image: HTMLText.resolve(found["image"] as? String ?? "", base: nil),
-                               words: HTMLText.wordCount(HTMLText.plain(html)))
+                               words: HTMLText.wordCount(page), page: page)
         } catch {
             return nil
         }

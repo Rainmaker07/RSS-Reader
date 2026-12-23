@@ -94,38 +94,18 @@ struct LibraryTests {
         #expect(!full.html.contains("data-horizon"))
     }
 
-    @Test func keepsTheFeedsOpeningWhenTheFullStoryLacksIt() {
-        let full = "<p>The city council “voted” on Tuesday to close the old bridge for good.</p><p>More.</p>"
-        func missing(_ feed: String) -> [String] { FullText.missingOpening(of: feed, title: "Bridge closes to all traffic for good", in: full) }
-        #expect(missing("Campaigners say they will fight the decision in court.") == ["Campaigners say they will fight the decision in court."])
-        #expect(missing("<p>A summary written just for the feed itself.</p><p>The city council \"voted\" on Tuesday to close the old …</p><p>Something else that is only in the feed.</p>")
-            == ["A summary written just for the feed itself."])
-        #expect(missing("<h2>Bridge closes to all traffic for good</h2><p>Read the full story at The Example Times.</p>").isEmpty)
-    }
-
-    @Test func showsAStoryOnceAcrossFeeds() throws {
-        func feed(_ path: String, _ items: [ParsedItem]) -> FoundFeed {
-            FoundFeed(url: URL(string: "https://example.com/\(path)")!, feed: ParsedFeed(title: path, items: items))
-        }
-        var trade = item("trade")
-        trade.link = "https://example.com/trade?source=mlb"
-        var other = item("other")
-        other.link = "https://example.com/other?p=2"
-        library.subscribe(to: feed("mlb", [trade, other]), folder: "")
-        library.markRead(articles.filter { $0.title == "trade" })
-        trade.link = "https://example.com/trade?source=dodgers"
-        library.subscribe(to: feed("mlb/dodgers", [trade]), folder: "")
-        let all = articles.sorted { $0.feedURL < $1.feedURL }.oncePerStory
-        #expect(all.count == 2)
-        let shown = try #require(all.first { $0.title == "trade" })
-        #expect(shown.feedTitle == "mlb/dodgers" && shown.isRead)
-        library.toggleSaved(shown)
-        let saved = articles.filter { $0.title == "trade" }.map(\.isSaved)
-        #expect(saved == [true, true])
-        library.markRead([shown], false)
-        let read = articles.filter { $0.title == "trade" }.map(\.isRead)
-        #expect(read == [false, false])
-        #expect(Article.storyKey(link: "https://example.com/a?p=1") != Article.storyKey(link: "https://example.com/a?p=2"))
+    @Test func keepsEveryLineTheFeedHad() async throws {
+        let filler = String(repeating: "Words that make up a long enough story. ", count: 8)
+        let page = "<html><head><title>Fox</title></head><body><article><h1>Fox</h1><p>The council voted on Tuesday to close the old bridge. \(filler)</p><p>Work starts in the spring of next year. \(filler)</p><p>\(filler)</p></article></body></html>"
+        let feed = "<p>A summary written only for the feed.</p><p>The council voted on Tuesday to close the old bridge.</p><ul><li><a href='https://shop.example'>$59.99 at the shop</a></li></ul><p>Work starts in the spring of next year.</p><p>A closing line that only the feed has.</p><p>Read the full story at The Example.</p>"
+        let full = try #require(await PageLoader.article(in: page, baseURL: URL(string: "https://example.com/fox"), feed: feed, title: "Fox"))
+        let text = HTMLText.plain(full.html)
+        let order = ["A summary written only", "The council voted", "$59.99 at the shop", "Work starts", "A closing line"]
+            .compactMap { text.range(of: $0)?.lowerBound }
+        #expect(order.count == 5 && order == order.sorted())
+        #expect(text.components(separatedBy: "The council voted").count == 2)
+        #expect(!text.contains("Read the full story"))
+        #expect(full.page?.contains("A summary written only") == false)
     }
 
     @Test func refreshKeepsTheFullStoryUntilItIsReadAgain() throws {

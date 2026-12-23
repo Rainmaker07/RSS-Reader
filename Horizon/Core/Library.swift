@@ -117,7 +117,7 @@ final class Library {
         }
         let isCurrent = article.fullHTML != nil && article.fullVersion == FullText.version
         guard again || (!isCurrent && !nothingMore.contains(uid)) else { return }
-        let full = await PageLoader.article(at: link)
+        let full = await PageLoader.article(at: link, feed: article.html, title: article.title)
         // The story may have been removed while its page loaded.
         guard !Task.isCancelled, article.modelContext != nil, !article.isDeleted, let full else { return }
         apply(full, to: article)
@@ -127,7 +127,7 @@ final class Library {
         let isOutdated = article.fullVersion != FullText.version
         let teaser = article.title + " " + article.text.prefix(400)
         guard FullText.isFuller(words: full.words, than: article.words), isOutdated || full.words > article.fullWords,
-              FullText.isAbout(teaser, page: HTMLText.plain(full.html)) else {
+              FullText.isAbout(teaser, page: full.page ?? HTMLText.plain(full.html)) else {
             nothingMore.insert(article.uid)
             return
         }
