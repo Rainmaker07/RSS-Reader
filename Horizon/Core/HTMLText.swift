@@ -11,6 +11,13 @@ enum HTMLText {
         return replace(s, #"\s+"#, " ").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Plain text, one entry per block, without pictures and their captions.
+    static func paragraphs(_ html: String) -> [String] {
+        let html = replace(html, #"(?is)<(figure|table)\b.*?</\1\s*>"#, "")
+        return replace(html, #"(?i)</?(p|div|li|ul|ol|h[1-6]|blockquote|pre)\b[^>]*>|<br\s*/?>\s*<br\s*/?>"#, "\u{1}")
+            .split(separator: "\u{1}").map { plain(String($0)) }.filter { !$0.isEmpty }
+    }
+
     static func wordCount(_ text: String) -> Int {
         // Chinese and Japanese don't put spaces between words, which average about two characters.
         text.split(whereSeparator: \.isWhitespace).count + unspacedCount(text) / 2

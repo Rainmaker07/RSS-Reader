@@ -117,6 +117,10 @@ enum ReaderPage {
             // A page often repeats the lead picture at another size, under another address.
             if fullHTML != nil { body = removeOpeningImage(from: body) }
         }
+        if let fullHTML {
+            let opening = FullText.missingOpening(of: removeOpeningHeadline(from: article.html), title: article.title, in: fullHTML)
+            body = opening.map { "<p>\(HTMLText.escape($0))</p>" }.joined() + body
+        }
         let date = article.published.formatted(date: .abbreviated, time: .shortened)
         let by = article.author.map { "<p class=\"by\">\(HTMLText.escape($0)), \(date)</p>" } ?? "<p class=\"by\">\(date)</p>"
         return """

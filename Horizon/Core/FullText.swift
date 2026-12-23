@@ -12,7 +12,7 @@ struct FullArticle: Sendable {
 enum FullText {
     static let settingKey = "fullText"
     /// Raise this when Extract.js improves, so stories already read are cleaned up too.
-    static let version = 2
+    static let version = 3
 
     static func shouldFetch(link: URL, feedWords: Int, siteURL: String) -> Bool {
         guard ["http", "https"].contains(link.scheme?.lowercased()) else { return false }
@@ -35,6 +35,29 @@ enum FullText {
     /// hold clearly more than the feed did.
     static func isFuller(words: Int, than feedWords: Int) -> Bool {
         words > feedWords * 13 / 10 + 50
+    }
+
+    /// Paragraphs that open the feed's version but aren't in the full story, such as
+    /// a summary. Without them, text already on screen would vanish when it loads.
+    static func missingOpening(of feedHTML: String, title: String, in fullHTML: String) -> [String] {
+        func words(_ s: String) -> [String] {
+            s.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        }
+        let full = " " + words(HTMLText.plain(fullHTML)).joined(separator: " ") + " "
+        let heading = words(title).joined(separator: " ")
+        var missing: [String] = []
+        for paragraph in HTMLText.paragraphs(feedHTML) {
+            // The last word may be cut short, as in "agree …".
+            let isCut = paragraph.hasSuffix("…") || paragraph.hasSuffix("...") || paragraph.hasSuffix("]")
+            let all = words(paragraph)
+            let start = (isCut ? all.dropLast() : all[...]).prefix(8).joined(separator: " ")
+            guard all.count >= 6 || HTMLText.unspacedCount(paragraph) >= 12, !heading.hasPrefix(start) else { continue }
+            if full.contains(" " + start) { break }
+            let isNotice = paragraph.range(of: #"(?i)^(read|continue|see|view)\b.{0,40}\b(full|more|rest|reading)\b|appeared first on"#,
+                                           options: .regularExpression) != nil
+            if !isNotice { missing.append(paragraph) }
+        }
+        return missing
     }
 
     /// Cookie notices, robot checks and home pages can stand in for the story.

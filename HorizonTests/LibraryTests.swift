@@ -85,6 +85,24 @@ struct LibraryTests {
         }
     }
 
+    @Test func joinsStoriesSplitIntoBlocks() async throws {
+        let paragraph = "<p>\(String(repeating: "Words that make up a long enough story. ", count: 8))</p>"
+        let page = "<html><head><title>Fox</title></head><body><article><h1>Fox</h1><div><div class='post-content wide'><p>It begins here, \(paragraph.dropFirst(3))\(paragraph)</div></div><div>Advert</div><div><div class='post-content'>\(String(repeating: paragraph, count: 9))</div></div></article><div><div class='post-content'><p>A comment by someone, \(paragraph.dropFirst(3))</div></div></body></html>"
+        let full = try #require(await PageLoader.article(in: page, baseURL: URL(string: "https://example.com/fox")))
+        #expect(full.html.contains("It begins here"))
+        #expect(!full.html.contains("A comment by someone"))
+        #expect(!full.html.contains("data-horizon"))
+    }
+
+    @Test func keepsTheFeedsOpeningWhenTheFullStoryLacksIt() {
+        let full = "<p>The city council “voted” on Tuesday to close the old bridge for good.</p><p>More.</p>"
+        func missing(_ feed: String) -> [String] { FullText.missingOpening(of: feed, title: "Bridge closes to all traffic for good", in: full) }
+        #expect(missing("Campaigners say they will fight the decision in court.") == ["Campaigners say they will fight the decision in court."])
+        #expect(missing("<p>A summary written just for the feed itself.</p><p>The city council \"voted\" on Tuesday to close the old …</p><p>Something else that is only in the feed.</p>")
+            == ["A summary written just for the feed itself."])
+        #expect(missing("<h2>Bridge closes to all traffic for good</h2><p>Read the full story at The Example Times.</p>").isEmpty)
+    }
+
     @Test func refreshKeepsTheFullStoryUntilItIsReadAgain() throws {
         let feed = library.subscribe(to: found([item("a")]), folder: "")
         let a = try #require(article("a"))
