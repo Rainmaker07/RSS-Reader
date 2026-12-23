@@ -131,6 +131,18 @@ if (body) {
     }
 }
 
+// Advert labels, and the newsletter box some pages end with.
+for (const e of leafBlocks()) {
+    if (/^\s*(ad ?choices|advertising|advertisement)\s*$/i.test(e.textContent)) e.remove();
+}
+const signUp = leafBlocks().find(e => /^\s*(a free daily digest of|email \(required\))/i.test(e.textContent));
+if (signUp) {
+    const headings = [...story.querySelectorAll('h2, h3')].filter(h => h.compareDocumentPosition(signUp) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const range = story.ownerDocument.createRange();
+    range.selectNodeContents(story);
+    range.setStartBefore(headings.at(-1) || signUp);
+    if (wordsIn(range.toString()) < 80) range.deleteContents();
+}
 story.querySelectorAll('button, input, select, textarea, dialog').forEach(e => e.remove());
 // Notes meant only for screen readers on the original page.
 story.querySelectorAll('a span').forEach(e => { if (/^\s*\(?opens (in )?(a )?new (tab|window)\)?\s*$/i.test(e.textContent)) e.remove(); });
