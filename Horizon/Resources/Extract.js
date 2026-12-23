@@ -16,7 +16,7 @@ const story = found.content;
 // A line that is only about comments ("16 Comments", "View comments") starts the
 // page's footer: cut from there. The same line above the story stays, and so do
 // comments mentioned in a sentence.
-const commentLine = /^(\(?\d[\d,.]*\s*k?\)?\s*comments?|comments?\s*(\(?\s*\d[\d,.]*\s*k?\s*\)?)?:?|(view|see|show|read|load|leave|add|post|write)\b.{0,16}\bcomments?(\s*\(?\d[\d,.]*\)?)?)$/i;
+const commentLine = /^(\(?\d[\d,.]*\s*k?\)?\s*comments?|comments?\s*(\(?\s*\d[\d,.]*\s*k?\s*\)?)?:?|comments? on this \w+|(view|see|show|read|load|leave|add|post|write)\b.{0,16}\bcomments?(\s*\(?\d[\d,.]*\)?)?)$/i;
 for (const e of story.querySelectorAll('p, div, section, footer, a, span, button, h1, h2, h3, h4, h5, h6, li')) {
     const text = e.textContent.replace(/\s+/g, ' ').trim();
     if (!(text.length <= 40 && commentLine.test(text)) && !(text.length <= 200 && /^follow topics and authors/i.test(text))) continue;
