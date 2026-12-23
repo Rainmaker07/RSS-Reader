@@ -24,6 +24,9 @@ private struct ReaderPageView: View {
     @AppStorage("readerTheme") private var theme = ReaderTheme.auto
     @AppStorage("readerFont") private var font = ReaderFont.serif
     @AppStorage("readerSize") private var size = 19.0
+    @AppStorage(FullText.settingKey) private var showsFull = true
+    @State private var isLoadingFull = false
+    @State private var signIn: WebLink?
     @State private var showsText = false
     @State private var link: WebLink?
 
@@ -46,11 +49,13 @@ private struct ReaderPageView: View {
     private func page(_ article: Article) -> some View {
         // Reading the type size here rebuilds the styles when it changes.
         let _ = typeSize
-        return ArticleWebView(uid: article.uid, css: ReaderPage.css(theme: theme, font: font, size: size),
-                              html: { ReaderPage.html(for: article, css: $0) },
+        let full = showsFull && article.fullHTML != nil
+        return ArticleWebView(uid: "\(article.uid)|\(full ? article.fullWords : 0)",
+                              css: ReaderPage.css(theme: theme, font: font, size: size),
+                              html: { ReaderPage.html(for: article, css: $0, full: full) },
                               base: article.linkURL, hasHero: article.image != nil) { url in
             if ["http", "https"].contains(url.scheme?.lowercased()) {
-                link = WebLink(url: url, reader: false)
+                link = WebLink(url: url)
             } else if url.scheme == "mailto" {
                 UIApplication.shared.open(url)
             }
@@ -72,6 +77,19 @@ private struct ReaderPageView: View {
             }
         }
         .ignoresSafeArea()
+        .overlay(alignment: .bottom) {
+            if isLoadingFull {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("Getting the full story").font(.subheadline)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .glassEffect()
+                .padding(.bottom, 8)
+            }
+        }
+        .task(id: showsFull) { await loadFull(article) }
         .background(theme.background(scheme).ignoresSafeArea())
         .toolbarColorScheme(theme.isDark(scheme) ? .dark : .light, for: .navigationBar, .bottomBar)
         .navigationBarTitleDisplayMode(.inline)
@@ -83,7 +101,7 @@ private struct ReaderPageView: View {
                         library.markRead([article], !article.isRead)
                     }
                     if let url = article.linkURL {
-                        Button("Open website", systemImage: "safari") { link = WebLink(url: url, reader: false) }
+                        Button("Open website", systemImage: "safari") { link = WebLink(url: url) }
                     }
                 }
             }
@@ -93,8 +111,8 @@ private struct ReaderPageView: View {
                 }
                 .sensoryFeedback(.selection, trigger: article.isSaved)
                 if let url = article.linkURL {
-                    // For feeds that only send a teaser.
-                    Button("Read full story", systemImage: "text.page") { link = WebLink(url: url, reader: true) }
+                    // For subscriptions: sign in once and full stories load.
+                    Button("Open page or sign in", systemImage: "globe") { signIn = WebLink(url: url) }
                 }
                 Button("Text options", systemImage: "textformat.size") { showsText = true }
                 if let url = article.linkURL { ShareLink(item: url) }
@@ -108,12 +126,22 @@ private struct ReaderPageView: View {
             TextOptionsView(theme: $theme, font: $font, size: $size)
         }
         .fullScreenCover(item: $link) { SafariView(link: $0).ignoresSafeArea() }
+        .fullScreenCover(item: $signIn, onDismiss: {
+            if showsFull { Task { await loadFull(article, again: true) } }
+        }) { SignInView(url: $0.url) }
         .onAppear {
             library.markRead([article])
             #if DEBUG
             if Demo.showText { showsText = true }
             #endif
         }
+    }
+
+    private func loadFull(_ article: Article, again: Bool = false) async {
+        guard showsFull else { return }
+        isLoadingFull = article.fullHTML == nil || again
+        await library.loadFullText(for: article, again: again)
+        isLoadingFull = false
     }
 }
 
@@ -183,16 +211,13 @@ struct TextOptionsView: View {
 
 struct WebLink: Identifiable {
     var url: URL
-    var reader: Bool
     var id: String { url.absoluteString }
 }
 
 private struct SafariView: UIViewControllerRepresentable {
     var link: WebLink
     func makeUIViewController(context: Context) -> SFSafariViewController {
-        let config = SFSafariViewController.Configuration()
-        config.entersReaderIfAvailable = link.reader
-        return SFSafariViewController(url: link.url, configuration: config)
+        SFSafariViewController(url: link.url)
     }
     func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
 }

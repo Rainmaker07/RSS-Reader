@@ -103,13 +103,16 @@ enum ReaderPage {
     }
 
     @MainActor
-    static func html(for article: Article, css: String) -> String {
-        var body = HTMLText.replace(article.html, #"(?is)<(script|style|form|object)\b.*?</\1\s*>"#, "")
+    static func html(for article: Article, css: String, full: Bool = false) -> String {
+        let fullHTML = full ? article.fullHTML : nil
+        var body = HTMLText.replace(fullHTML ?? article.html, #"(?is)<(script|style|form|object)\b.*?</\1\s*>"#, "")
         body = videoLinks(body)
         var hero = ""
         if let image = article.image {
             hero = "<img class=\"hero\" alt=\"\" src=\"\(HTMLText.escape(image))\">"
             body = removeImage(image, from: body, base: article.linkURL)
+            // A page often repeats the lead picture at another size, under another address.
+            if fullHTML != nil { body = removeOpeningImage(from: body) }
         }
         let date = article.published.formatted(date: .abbreviated, time: .shortened)
         let by = article.author.map { "<p class=\"by\">\(HTMLText.escape($0)), \(date)</p>" } ?? "<p class=\"by\">\(date)</p>"
@@ -133,6 +136,12 @@ enum ReaderPage {
             }
         }
         return html
+    }
+
+    private static func removeOpeningImage(from html: String) -> String {
+        guard let tag = HTMLText.tags("img", in: html).first, let range = html.range(of: tag),
+              HTMLText.plain(String(html[..<range.lowerBound])).count < 200 else { return html }
+        return html.replacingCharacters(in: range, with: "")
     }
 
     /// Embedded players need scripts, so they become plain links.

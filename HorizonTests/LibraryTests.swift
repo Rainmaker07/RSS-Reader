@@ -50,6 +50,34 @@ struct LibraryTests {
         #expect(Set(articles.map(\.title)) == ["kept", "saved"])
     }
 
+    @Test func readsTheArticleOutOfAPage() async throws {
+        let sentence = "The quick brown fox jumps over the lazy dog, again and again, all afternoon. "
+        let paragraphs = String(repeating: "<p>\(String(repeating: sentence, count: 4))</p>", count: 6)
+        let page = "<html><head><title>Fox</title></head><body><nav><a href='/'>Home</a></nav><article><h1>Fox</h1>\(paragraphs)</article><footer>Legal</footer></body></html>"
+        let full = try #require(await PageLoader.article(in: page, baseURL: URL(string: "https://example.com/fox")))
+        #expect(full.words > 300)
+        #expect(full.html.contains("quick brown fox"))
+        #expect(!full.html.contains("Legal"))
+    }
+
+    @Test func keepsTheFullStoryOnlyWhenItAddsSomething() throws {
+        library.subscribe(to: found([item("a")]), folder: "")
+        let a = try #require(article("a"))
+        library.apply(FullArticle(html: "<p>Subscribe</p>", words: 20), to: a)
+        #expect(a.fullHTML == nil)
+        library.apply(FullArticle(html: "<p>Everything</p>", words: 500), to: a)
+        #expect(ReaderPage.html(for: a, css: "", full: true).contains("Everything"))
+        #expect(!ReaderPage.html(for: a, css: "").contains("Everything"))
+        #expect(a.minutes == 2)
+    }
+
+    @Test func leavesCommentaryOnOtherSitesAlone() {
+        let elsewhere = URL(string: "https://www.apple.com/news")!
+        #expect(!FullText.shouldFetch(link: elsewhere, feedWords: 200, siteURL: "https://daringfireball.net/"))
+        #expect(FullText.shouldFetch(link: elsewhere, feedWords: 10, siteURL: "https://daringfireball.net/"))
+        #expect(FullText.shouldFetch(link: URL(string: "https://www.bbc.com/news/1")!, feedWords: 200, siteURL: "https://www.bbc.co.uk/news"))
+    }
+
     @Test func removingAFeedKeepsSavedStories() throws {
         let feed = library.subscribe(to: found([item("a"), item("b")]), folder: "")
         library.toggleSaved(try #require(article("a")))

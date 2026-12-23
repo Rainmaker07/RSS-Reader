@@ -9,6 +9,8 @@ final class Library {
     private(set) var isRefreshing = false
     @ObservationIgnored let context: ModelContext
     @ObservationIgnored private var lastRefresh: Date?
+    /// Stories whose page had nothing more than the feed, this launch.
+    @ObservationIgnored private var nothingMore: Set<String> = []
 
     init(context: ModelContext) { self.context = context }
 
@@ -74,6 +76,29 @@ final class Library {
 
     func toggleSaved(_ article: Article) {
         article.isSaved.toggle()
+        save()
+    }
+
+    /// `again` reloads the page, for after signing in.
+    func loadFullText(for article: Article, again: Bool = false) async {
+        let uid = article.uid
+        guard again || (article.fullHTML == nil && !nothingMore.contains(uid)),
+              let link = article.linkURL,
+              FullText.shouldFetch(link: link, feedWords: article.words, siteURL: article.feed?.siteURL ?? article.feedURL)
+        else { return }
+        let full = await PageLoader.article(at: link)
+        // The story may have been removed while its page loaded.
+        guard !Task.isCancelled, article.modelContext != nil, !article.isDeleted, let full else { return }
+        apply(full, to: article)
+    }
+
+    func apply(_ full: FullArticle, to article: Article) {
+        guard FullText.isFuller(words: full.words, than: article.words), full.words > article.fullWords else {
+            nothingMore.insert(article.uid)
+            return
+        }
+        article.fullHTML = full.html
+        article.fullWords = full.words
         save()
     }
 
@@ -169,6 +194,8 @@ final class Library {
                 article.html = item.html
                 article.text = HTMLText.plain(item.html)
                 article.words = HTMLText.wordCount(article.text)
+                article.fullHTML = nil
+                article.fullWords = 0
             }
         }
         // Tidy up old read stories, but only once the publisher has dropped them,

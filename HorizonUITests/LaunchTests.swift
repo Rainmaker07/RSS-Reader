@@ -17,6 +17,13 @@ final class LaunchTests: XCTestCase {
             stay(app, seconds: 20, "on relaunch \(round)")
         }
 
+        // Opening a story loads the publisher's page behind the reader.
+        app.collectionViews.cells.element(boundBy: 0).tap()
+        XCTAssertTrue(app.buttons["Open page or sign in"].waitForExistence(timeout: 10), "The story didn't open")
+        stay(app, seconds: 25, "while getting the full story")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        stay(app, seconds: 3, "after leaving the story")
+
         app.swipeUp()
         app.swipeUp()
         stay(app, seconds: 3, "after scrolling Today")

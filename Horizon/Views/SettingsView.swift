@@ -1,9 +1,11 @@
 import SwiftUI
+import WebKit
 
 struct SettingsView: View {
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var dismiss
     @AppStorage("todayStyle") private var style = TodayStyle.pictures
+    @AppStorage(FullText.settingKey) private var showsFull = true
     @State private var isImporting = false
     @State private var isExporting = false
     @State private var export = OPMLDocument(text: "")
@@ -17,6 +19,14 @@ struct SettingsView: View {
                         Text("Pictures").tag(TodayStyle.pictures)
                         Text("Compact").tag(TodayStyle.compact)
                     }
+                }
+                Section {
+                    Toggle("Show full articles", isOn: $showsFull)
+                    Button("Sign out of all sites", role: .destructive) { signOut() }
+                } header: {
+                    Text("Reading")
+                } footer: {
+                    Text("Opening a story loads its page from the publisher, which can set cookies and run its scripts. To read a subscription, tap the globe on a story and sign in.")
                 }
                 Section {
                     Button("Import feeds", systemImage: "square.and.arrow.down") { isImporting = true }
@@ -33,7 +43,7 @@ struct SettingsView: View {
                 Section {
                     LabeledContent("Version", value: version)
                 } footer: {
-                    Text("Horizon talks only to the sites you follow. Your feeds and reading stay on this iPhone.")
+                    Text("Horizon goes straight to the publishers, with no server in between. Your feeds and reading stay on this iPhone.")
                 }
             }
             .navigationTitle("Settings")
@@ -48,6 +58,14 @@ struct SettingsView: View {
             .alert(message ?? "", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
                 Button("OK") {}
             }
+        }
+    }
+
+    private func signOut() {
+        Task {
+            await WKWebsiteDataStore.default().removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
+                                                          modifiedSince: .distantPast)
+            message = "Signed out."
         }
     }
 
