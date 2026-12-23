@@ -53,11 +53,12 @@ struct LibraryTests {
     @Test func readsTheArticleOutOfAPage() async throws {
         let sentence = "The quick brown fox jumps over the lazy dog, again and again, all afternoon. "
         let paragraphs = String(repeating: "<p>\(String(repeating: sentence, count: 4))</p>", count: 6)
-        let page = "<html><head><title>Fox</title></head><body><nav><a href='/'>Home</a></nav><article><h1>Fox</h1>\(paragraphs)</article><footer>Legal</footer></body></html>"
+        let page = "<html><head><title>Fox</title></head><body><nav><a href='/'>Home</a></nav><article><h1>Fox</h1><div class='Breadcrumbs'><ol><li><a href='/'>Science section</a></li></ol></div>\(paragraphs)</article><footer>Legal</footer></body></html>"
         let full = try #require(await PageLoader.article(in: page, baseURL: URL(string: "https://example.com/fox")))
         #expect(full.words > 300)
         #expect(full.html.contains("quick brown fox"))
         #expect(!full.html.contains("Legal"))
+        #expect(!full.html.contains("Science section"))
     }
 
     @Test func keepsTheFullStoryOnlyWhenItAddsSomething() throws {

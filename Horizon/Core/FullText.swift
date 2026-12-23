@@ -76,7 +76,11 @@ final class PageLoader: NSObject, WKNavigationDelegate {
             guard let url = Bundle.main.url(forResource: "Readability", withExtension: "js") else { return nil }
             let script = try String(contentsOf: url, encoding: .utf8) + """
 
-            const found = new Readability(document.cloneNode(true)).parse();
+            const page = document.cloneNode(true);
+            // Readability can mistake a site's menu trail for the start of the story.
+            page.querySelectorAll('nav, select, [role="navigation"], [class*="breadcrumb" i], [id*="breadcrumb" i], [aria-label*="breadcrumb" i]')
+                .forEach(e => { if (e !== page.body && !e.querySelector('article, h1')) e.remove(); });
+            const found = new Readability(page).parse();
             return found ? found.content : null;
             """
             // A separate world, so the page's own scripts can't interfere.
