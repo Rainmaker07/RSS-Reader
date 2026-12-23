@@ -20,7 +20,10 @@ struct TodayView: View {
         _articles = Query(filter: #Predicate<Article> { $0.published >= start }, sort: \Article.published, order: .reverse)
     }
 
-    private var visible: [Article] { unreadOnly ? articles.filter { !$0.isRead } : articles }
+    private var visible: [Article] {
+        let stories = articles.oncePerStory
+        return unreadOnly ? stories.filter { !$0.isRead } : stories
+    }
 
     var body: some View {
         NavigationStack(path: $path) {

@@ -103,6 +103,29 @@ struct LibraryTests {
         #expect(missing("<h2>Bridge closes to all traffic for good</h2><p>Read the full story at The Example Times.</p>").isEmpty)
     }
 
+    @Test func showsAStoryOnceAcrossFeeds() throws {
+        func feed(_ path: String, _ items: [ParsedItem]) -> FoundFeed {
+            FoundFeed(url: URL(string: "https://example.com/\(path)")!, feed: ParsedFeed(title: path, items: items))
+        }
+        var trade = item("trade")
+        trade.link = "https://example.com/trade?source=mlb"
+        var other = item("other")
+        other.link = "https://example.com/other?p=2"
+        library.subscribe(to: feed("mlb", [trade, other]), folder: "")
+        library.markRead(articles.filter { $0.title == "trade" })
+        trade.link = "https://example.com/trade?source=dodgers"
+        library.subscribe(to: feed("mlb/dodgers", [trade]), folder: "")
+        let all = articles.sorted { $0.feedURL < $1.feedURL }.oncePerStory
+        #expect(all.count == 2)
+        let shown = try #require(all.first { $0.title == "trade" })
+        #expect(shown.feedTitle == "mlb/dodgers" && shown.isRead)
+        library.toggleSaved(shown)
+        #expect(articles.filter { $0.title == "trade" }.allSatisfy(\.isSaved))
+        library.markRead([shown], false)
+        #expect(articles.filter { $0.title == "trade" }.allSatisfy { !$0.isRead })
+        #expect(Article.storyKey(link: "https://example.com/a?p=1") != Article.storyKey(link: "https://example.com/a?p=2"))
+    }
+
     @Test func refreshKeepsTheFullStoryUntilItIsReadAgain() throws {
         let feed = library.subscribe(to: found([item("a")]), folder: "")
         let a = try #require(article("a"))

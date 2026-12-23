@@ -21,13 +21,14 @@ struct FeedsView: View {
 
     var body: some View {
         let counts = Dictionary(grouping: unread, by: \.feedURL).mapValues(\.count)
-        let long = unread.count { $0.words >= Article.longReadWords }
+        let stories = unread.oncePerStory
+        let long = stories.count { $0.words >= Article.longReadWords }
         let folders = Dictionary(grouping: feeds, by: \.folder)
         NavigationStack(path: $path) {
             List {
                 Section {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible())], spacing: 10) {
-                        SmartCard(title: "Unread", symbol: "circle.fill", count: unread.count) { path.append(StoryScope.unread) }
+                        SmartCard(title: "Unread", symbol: "circle.fill", count: stories.count) { path.append(StoryScope.unread) }
                         SmartCard(title: "Long reads", symbol: "clock", count: long) { path.append(StoryScope.longReads) }
                     }
                     .listRowInsets(EdgeInsets())
@@ -183,9 +184,9 @@ struct StoryListView: View {
     }
 
     private var stories: [Article] {
-        guard case .folder(let name) = scope else { return articles }
+        guard case .folder(let name) = scope else { return articles.oncePerStory }
         let urls = Set(feeds.filter { $0.folder == name }.map(\.url))
-        return articles.filter { urls.contains($0.feedURL) }
+        return articles.filter { urls.contains($0.feedURL) }.oncePerStory
     }
 
     private var title: String {

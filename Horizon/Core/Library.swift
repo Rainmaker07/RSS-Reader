@@ -32,6 +32,18 @@ final class Library {
         return feed
     }
 
+    /// Adds exactly the feed at this address. Looking around the site for another one,
+    /// as `discover` does, could quietly follow the wrong thing.
+    func subscribe(to choice: StarterFeed) async throws {
+        guard let url = URL(string: choice.url) else { throw FeedError.badAddress }
+        guard case .fresh(let parsed, _, _) = try await FeedClient.refresh(url, etag: nil, lastModified: nil),
+              !parsed.items.isEmpty else { throw FeedError.noFeed }
+        var found = parsed
+        // Under its own name, so team and league tell apart in lists.
+        found.title = choice.title
+        subscribe(to: FoundFeed(url: url, feed: found), folder: choice.folder)
+    }
+
     /// Returns how many feeds were new.
     func importFeeds(_ entries: [OPML.Entry]) -> Int {
         var known = Set(feeds.map(\.url))
@@ -72,13 +84,21 @@ final class Library {
     }
 
     func markRead(_ articles: [Article], _ read: Bool = true) {
-        for article in articles where article.isRead != read { article.isRead = read }
+        for article in withCopies(articles) where article.isRead != read { article.isRead = read }
         save()
     }
 
     func toggleSaved(_ article: Article) {
-        article.isSaved.toggle()
+        let saved = !article.isSaved
+        for copy in withCopies([article]) { copy.isSaved = saved }
         save()
+    }
+
+    /// The stories, plus the same ones in other feeds.
+    private func withCopies(_ articles: [Article]) -> [Article] {
+        let keys = articles.map(\.story).filter { !$0.isEmpty }
+        let others = (try? context.fetch(FetchDescriptor<Article>(predicate: #Predicate { keys.contains($0.story) }))) ?? []
+        return articles + others
     }
 
     /// `again` reloads the page, for after signing in.
@@ -211,6 +231,12 @@ final class Library {
                 article = Article(uid: uid, feedURL: key, published: min(item.published ?? now, now))
                 // A new feed shouldn't arrive with years of unread stories.
                 article.isRead = isFirst && now.timeIntervalSince(article.published) > 14 * 86_400
+                // Already read or saved in another feed.
+                if let key = Article.storyKey(link: item.link),
+                   let copies = try? context.fetch(FetchDescriptor<Article>(predicate: #Predicate { $0.story == key })) {
+                    if copies.contains(where: \.isRead) { article.isRead = true }
+                    article.isSaved = copies.contains(where: \.isSaved)
+                }
                 context.insert(article)
                 known[uid] = article
             }
@@ -219,6 +245,7 @@ final class Library {
             article.title = item.title
             article.author = item.author
             article.link = item.link
+            article.story = Article.storyKey(link: item.link) ?? ""
             article.image = item.image
             article.imageWidth = item.imageWidth
             if article.html != item.html || article.text.isEmpty {

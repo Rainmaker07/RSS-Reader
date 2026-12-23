@@ -19,3 +19,12 @@ struct StarterFeed: Identifiable {
 
     var entry: OPML.Entry { .init(title: title, url: url, siteURL: nil, folder: folder) }
 }
+
+/// One-tap feeds in the Add sheet.
+extension StarterFeed {
+    static let athletic: [StarterFeed] = [
+        .init(title: "MLB", about: "The Athletic", url: "https://www.nytimes.com/athletic/rss/mlb/", folder: "Sports"),
+        .init(title: "Dodgers", about: "The Athletic", url: "https://www.nytimes.com/athletic/rss/mlb/dodgers/", folder: "Sports"),
+        .init(title: "Orlando Magic", about: "The Athletic", url: "https://www.nytimes.com/athletic/rss/nba/magic/", folder: "Sports"),
+    ]
+}

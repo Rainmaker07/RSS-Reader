@@ -46,6 +46,8 @@ final class Article {
     var fullImage: String?
     /// Below `FullText.version` when the full story should be read again.
     var fullVersion: Int = 0
+    /// The same for every copy of a story that two feeds both carry.
+    var story: String = ""
     var isRead: Bool = false
     var isSaved: Bool = false
     var feedURL: String = ""
@@ -56,6 +58,22 @@ final class Article {
         self.uid = uid
         self.feedURL = feedURL
         self.published = published
+    }
+
+    var storyKey: String { story.isEmpty ? Article.storyKey(link: link) ?? uid : story }
+
+    /// The address without the tags publishers add to say which feed was clicked.
+    static func storyKey(link: String?) -> String? {
+        guard let link, var parts = URLComponents(string: link), parts.host != nil else { return nil }
+        parts.scheme = "https"
+        parts.host = parts.host?.lowercased()
+        parts.fragment = nil
+        let kept = parts.queryItems?.filter { item in
+            let name = item.name.lowercased()
+            return !(name.hasPrefix("utm_") || name.hasPrefix("at_") || ["source", "ref", "smid"].contains(name))
+        }
+        parts.queryItems = kept?.isEmpty == false ? kept : nil
+        return parts.string
     }
 
     var linkURL: URL? { link.flatMap { URL(string: $0) } }
@@ -69,4 +87,18 @@ final class Article {
     var minutes: Int { max(1, Int((Double(max(words, fullWords)) / 230).rounded())) }
 
     static let longReadWords = 1200
+}
+
+extension Array where Element == Article {
+    /// Each story once, however many feeds carry it, keeping the list's order. The
+    /// copy from the most specific feed wins, so a team's feed beats its league's.
+    var oncePerStory: [Article] {
+        var best: [String: Article] = [:]
+        for article in self {
+            let key = article.storyKey
+            if let other = best[key], (other.feedURL.count, other.feedURL) >= (article.feedURL.count, article.feedURL) { continue }
+            best[key] = article
+        }
+        return filter { best[$0.storyKey] === $0 }
+    }
 }

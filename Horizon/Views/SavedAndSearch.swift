@@ -6,6 +6,7 @@ struct SavedView: View {
     private var articles: [Article]
 
     var body: some View {
+        let articles = articles.oncePerStory
         let uids = articles.map(\.uid)
         NavigationStack {
             List(Array(articles.enumerated()), id: \.element.uid) { index, article in
@@ -60,7 +61,7 @@ private struct SearchResults: View {
     }
 
     var body: some View {
-        let results = query.isEmpty ? [] : articles
+        let results = query.isEmpty ? [] : articles.oncePerStory
         let uids = results.map(\.uid)
         List(Array(results.enumerated()), id: \.element.uid) { index, article in
             StoryLink(article: article, route: .init(uids: uids, index: index)) { StoryRow(article: article) }

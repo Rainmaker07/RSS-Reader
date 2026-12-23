@@ -56,6 +56,14 @@ struct AddFeedView: View {
                         }
                     }
                     if !isKnown { FolderSection(folder: $folder) }
+                } else if address.isEmpty {
+                    Section {
+                        ForEach(StarterFeed.athletic) { QuickAddRow(choice: $0) }
+                    } header: {
+                        Text("The Athletic")
+                    } footer: {
+                        Text("A story in more than one of these shows once. Full articles need your subscription: open one, tap the globe and sign in.")
+                    }
                 }
             }
             .navigationTitle("Add a feed")
@@ -104,6 +112,42 @@ struct AddFeedView: View {
             }
             lookup = nil
         }
+    }
+}
+
+private struct QuickAddRow: View {
+    var choice: StarterFeed
+    @Environment(Library.self) private var library
+    @Query private var feeds: [Feed]
+    @State private var isAdding = false
+    @State private var message: String?
+
+    var body: some View {
+        let isAdded = feeds.contains { $0.url == choice.url }
+        Button {
+            isAdding = true
+            message = nil
+            Task {
+                do { try await library.subscribe(to: choice) } catch { message = error.localizedDescription }
+                isAdding = false
+            }
+        } label: {
+            HStack(spacing: 12) {
+                FeedMark(title: choice.title, url: choice.url)
+                VStack(alignment: .leading) {
+                    Text(choice.title).foregroundStyle(Color.primary)
+                    if let message { Text(message).font(.caption).foregroundStyle(.red) }
+                }
+                Spacer()
+                if isAdding {
+                    ProgressView()
+                } else {
+                    Image(systemName: isAdded ? "checkmark" : "plus").accessibilityHidden(true)
+                }
+            }
+        }
+        .disabled(isAdded || isAdding)
+        .accessibilityLabel(isAdded ? "\(choice.title), added" : "Add \(choice.title)")
     }
 }
 
