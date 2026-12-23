@@ -109,7 +109,7 @@ enum ReaderPage {
         body = HTMLText.replace(body, #"(?is)<button\b.*?</button\s*>|</?(?:meta|base|link|input)\b[^>]*>"#, "")
         // Colours and sizes meant for the publisher's page can be unreadable on ours.
         body = HTMLText.replace(body, #"(?i)(<[a-z][^>]*?)\sstyle\s*=\s*(?:"[^"]*"|'[^']*')"#, "$1")
-        body = videoLinks(body)
+        body = videoLinks(removeOpeningHeadline(from: body))
         var hero = ""
         if let image = article.leadImage(full: fullHTML != nil) {
             hero = "<img class=\"hero\" alt=\"\" src=\"\(HTMLText.escape(image))\">"
@@ -139,6 +139,14 @@ enum ReaderPage {
             }
         }
         return html
+    }
+
+    /// The headline is already above the story. NASA's feed even repeats another story's.
+    private static func removeOpeningHeadline(from html: String) -> String {
+        let html = HTMLText.replace(html, #"(?i)<p\b[^>]*>\s*\d+ min(?:ute)?s? read\s*</p>"#, "")
+        guard let range = html.range(of: #"(?is)<h1\b[^>]*>.*?</h1\s*>"#, options: .regularExpression),
+              HTMLText.plain(String(html[..<range.lowerBound])).count < 200 else { return html }
+        return html.replacingCharacters(in: range, with: "")
     }
 
     private static func removeOpeningImage(from html: String) -> String {

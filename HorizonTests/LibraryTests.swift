@@ -142,6 +142,15 @@ struct LibraryTests {
         #expect(library.importFeeds([entry]) == 0)
     }
 
+    @Test func readerPageDropsASecondHeadline() {
+        let a = Article(uid: "1", feedURL: "f", published: .now)
+        a.title = "Right"
+        a.html = "<div><p class='label'>5 min read</p><h1 class='x'>Wrong</h1></div><p>\(String(repeating: "word ", count: 80))</p><h1>Part two</h1>"
+        let page = ReaderPage.html(for: a, css: "")
+        #expect(page.contains("<h1>Right</h1>") && page.contains("<h1>Part two</h1>"))
+        #expect(!page.contains("Wrong") && !page.contains("5 min read"))
+    }
+
     @Test func readerPageEscapesAndRemovesLeadPicture() {
         let a = Article(uid: "1", feedURL: "f", published: .now)
         a.title = "<script>x</script>"
