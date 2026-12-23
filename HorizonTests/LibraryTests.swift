@@ -120,9 +120,11 @@ struct LibraryTests {
         let shown = try #require(all.first { $0.title == "trade" })
         #expect(shown.feedTitle == "mlb/dodgers" && shown.isRead)
         library.toggleSaved(shown)
-        #expect(articles.filter { $0.title == "trade" }.allSatisfy(\.isSaved))
+        let saved = articles.filter { $0.title == "trade" }.map(\.isSaved)
+        #expect(saved == [true, true])
         library.markRead([shown], false)
-        #expect(articles.filter { $0.title == "trade" }.allSatisfy { !$0.isRead })
+        let read = articles.filter { $0.title == "trade" }.map(\.isRead)
+        #expect(read == [false, false])
         #expect(Article.storyKey(link: "https://example.com/a?p=1") != Article.storyKey(link: "https://example.com/a?p=2"))
     }
 
