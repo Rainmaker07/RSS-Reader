@@ -55,7 +55,7 @@ jobs:
               | LC_ALL=C grep -aE 'error:|Test Case|\*\* '
           }
           # Xcode's test runner sometimes stalls before any test starts. Only that is worth a second go.
-          try || { grep -aq 'never finished bootstrapping' ui.log && try; } || { tail -60 ui.log; exit 1; }
+          try || { ! grep -aq '^Test Case' ui.log && try; } || { tail -60 ui.log; exit 1; }
       - name: Show crash reports
         if: always()
         run: |
