@@ -36,8 +36,10 @@ final class Library {
     func importFeeds(_ entries: [OPML.Entry]) -> Int {
         var known = Set(feeds.map(\.url))
         var added = 0
-        for entry in entries where FeedClient.normalize(entry.url) != nil && known.insert(entry.url).inserted {
-            context.insert(Feed(url: entry.url, title: entry.title, siteURL: entry.siteURL, folder: entry.folder))
+        for entry in entries {
+            // Lists may use feed:// or leave the scheme out, which can't be fetched as is.
+            guard let url = FeedClient.normalize(entry.url)?.absoluteString, known.insert(url).inserted else { continue }
+            context.insert(Feed(url: url, title: entry.title, siteURL: entry.siteURL, folder: entry.folder))
             added += 1
         }
         save()
@@ -82,10 +84,19 @@ final class Library {
     /// `again` reloads the page, for after signing in.
     func loadFullText(for article: Article, again: Bool = false) async {
         let uid = article.uid
-        guard again || (article.fullHTML == nil && !nothingMore.contains(uid)),
-              let link = article.linkURL,
+        guard let link = article.linkURL,
               FullText.shouldFetch(link: link, feedWords: article.words, siteURL: article.feed?.siteURL ?? article.feedURL)
-        else { return }
+        else {
+            if article.fullHTML != nil {
+                article.fullHTML = nil
+                article.fullWords = 0
+                article.fullImage = nil
+                save()
+            }
+            return
+        }
+        let isCurrent = article.fullHTML != nil && article.fullVersion == FullText.version
+        guard again || (!isCurrent && !nothingMore.contains(uid)) else { return }
         let full = await PageLoader.article(at: link)
         // The story may have been removed while its page loaded.
         guard !Task.isCancelled, article.modelContext != nil, !article.isDeleted, let full else { return }
@@ -93,12 +104,17 @@ final class Library {
     }
 
     func apply(_ full: FullArticle, to article: Article) {
-        guard FullText.isFuller(words: full.words, than: article.words), full.words > article.fullWords else {
+        let isOutdated = article.fullVersion != FullText.version
+        let teaser = article.title + " " + article.text.prefix(400)
+        guard FullText.isFuller(words: full.words, than: article.words), isOutdated || full.words > article.fullWords,
+              FullText.isAbout(teaser, page: HTMLText.plain(full.html)) else {
             nothingMore.insert(article.uid)
             return
         }
         article.fullHTML = full.html
         article.fullWords = full.words
+        article.fullImage = full.image
+        article.fullVersion = FullText.version
         save()
     }
 
@@ -112,26 +128,39 @@ final class Library {
         isRefreshing = true
         defer { isRefreshing = false }
 
-        // Plain tasks, not a task group: build 9 crashed inside Swift's TaskGroup
-        // on iOS 27.2 while refreshing.
-        let queue = RefreshQueue(feeds.compactMap { feed in
-            URL(string: feed.url).map { .init(url: $0, key: feed.url, etag: feed.etag, lastModified: feed.lastModified) }
-        })
-        let workers = (0..<6).map { _ in
-            Task {
-                while let job = queue.next() {
-                    let result: Swift.Result<FeedClient.Result, Error>
-                    do {
-                        result = .success(try await FeedClient.refresh(job.url, etag: job.etag, lastModified: job.lastModified))
-                    } catch {
-                        result = .failure(error)
+        // Goes round again for feeds that were added while this was running.
+        var tried = Set<String>()
+        var reachedAny = false
+        while true {
+            let jobs: [RefreshQueue.Job] = feeds.filter { tried.insert($0.url).inserted }.compactMap { feed in
+                URL(string: feed.url).map { .init(url: $0, key: feed.url, etag: feed.etag, lastModified: feed.lastModified) }
+            }
+            if jobs.isEmpty { break }
+            // Plain tasks, not a task group: build 9 crashed inside Swift's TaskGroup
+            // on iOS 27.2 while refreshing.
+            let queue = RefreshQueue(jobs)
+            let workers = (0..<6).map { _ in
+                Task { () -> Bool in
+                    var reached = false
+                    while let job = queue.next() {
+                        do {
+                            let result = try await FeedClient.refresh(job.url, etag: job.etag, lastModified: job.lastModified)
+                            apply(.success(result), to: job.key)
+                            reached = true
+                        } catch {
+                            apply(.failure(error), to: job.key)
+                        }
                     }
-                    apply(result, to: job.key)
+                    return reached
                 }
             }
+            for worker in workers {
+                let reached = await worker.value
+                reachedAny = reachedAny || reached
+            }
         }
-        for worker in workers { await worker.value }
-        lastRefresh = .now
+        // Offline, so try again next time the app opens instead of waiting.
+        if reachedAny { lastRefresh = .now }
         save()
     }
 
@@ -149,7 +178,9 @@ final class Library {
             feed.lastError = nil
             feed.lastRefreshed = .now
         case .failure(let error):
-            if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
+            // Being offline isn't the feed's fault, so don't put a warning on every one.
+            let own: [URLError.Code] = [.cancelled, .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed]
+            if error is CancellationError || (error as? URLError).map({ own.contains($0.code) }) == true { return }
             feed.lastError = error.localizedDescription
         }
     }
@@ -192,10 +223,14 @@ final class Library {
             article.imageWidth = item.imageWidth
             if article.html != item.html || article.text.isEmpty {
                 article.html = item.html
-                article.text = HTMLText.plain(item.html)
-                article.words = HTMLText.wordCount(article.text)
-                article.fullHTML = nil
-                article.fullWords = 0
+                let text = HTMLText.plain(item.html)
+                if text != article.text {
+                    article.text = text
+                    article.words = HTMLText.wordCount(text)
+                    // Read the page again next time, but keep the story until then.
+                    article.fullVersion = 0
+                    nothingMore.remove(article.uid)
+                }
             }
         }
         // Tidy up old read stories, but only once the publisher has dropped them,

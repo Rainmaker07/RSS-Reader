@@ -20,8 +20,9 @@ struct ParsedFeed: Sendable {
 /// Reads RSS 0.9x/1.0/2.0, Atom and JSON Feed. Returns nil if the data is none of them.
 enum FeedParser {
     static func parse(_ data: Data, url: URL) -> ParsedFeed? {
-        let first = data.first { ![0x20, 0x09, 0x0A, 0x0D, 0xEF, 0xBB, 0xBF].contains($0) }
-        let feed = first == UInt8(ascii: "{") ? parseJSON(data) : XMLFeedReader().read(data)
+        // A blank line before the XML declaration is common, and the parser rejects it.
+        let data = Data(data.drop { [0x20, 0x09, 0x0A, 0x0D, 0xEF, 0xBB, 0xBF].contains($0) })
+        let feed = data.first == UInt8(ascii: "{") ? parseJSON(data) : XMLFeedReader().read(data)
         guard var feed else { return nil }
 
         let base = feed.siteURL.flatMap { URL(string: $0, relativeTo: url)?.absoluteURL } ?? url
@@ -107,22 +108,25 @@ enum FeedParser {
 }
 
 enum FeedDate {
-    private static let formats = [
+    /// Slow to create, so made once.
+    private static let formatters: [DateFormatter] = [
         "EEE, d MMM yyyy HH:mm:ss Z", "EEE, d MMM yyyy HH:mm:ss zzz", "EEE, d MMM yyyy HH:mm Z",
         "d MMM yyyy HH:mm:ss Z", "d MMM yyyy HH:mm:ss zzz", "yyyy-MM-dd'T'HH:mm:ssXXXXX",
-        "yyyy-MM-dd'T'HH:mm:ss.SSSXXXXX", "yyyy-MM-dd'T'HH:mmXXXXX", "yyyy-MM-dd'T'HH:mm:ss",
-        "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd",
-    ]
+        "yyyy-MM-dd'T'HH:mm:ss.SSSXXXXX", "yyyy-MM-dd'T'HH:mm:ssZ", "yyyy-MM-dd'T'HH:mmXXXXX",
+        "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd",
+    ].map {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = $0
+        return f
+    }
 
     static func parse(_ string: String) -> Date? {
         let s = string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return nil }
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = TimeZone(identifier: "UTC")
-        for format in formats {
-            f.dateFormat = format
-            if let date = f.date(from: s) { return date }
+        for formatter in formatters {
+            if let date = formatter.date(from: s) { return date }
         }
         return nil
     }
@@ -184,7 +188,11 @@ private final class XMLFeedReader: NSObject, XMLParserDelegate {
         case "enclosure":
             if a["type"]?.hasPrefix("image/") == true, item?.image == nil { item?.image = a["url"] }
         case "media:content":
+            // The Guardian and others don't say what kind of file it is.
+            let isUnlabelled = a["medium"] == nil && a["type"] == nil
+            let ending = a["url"].flatMap { URL(string: $0)?.pathExtension.lowercased() } ?? ""
             let isImage = a["medium"] == "image" || a["type"]?.hasPrefix("image/") == true
+                || isUnlabelled && ["jpg", "jpeg", "png", "webp", "gif", "avif"].contains(ending)
             if isImage { offer(a) }
         case "media:thumbnail":
             offer(a)

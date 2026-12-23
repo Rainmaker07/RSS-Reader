@@ -36,7 +36,22 @@ final class LaunchTests: XCTestCase {
             XCTAssertTrue(button.waitForExistence(timeout: 10), "No \(tab) tab")
             button.tap()
             stay(app, seconds: 4, "on the \(tab) tab")
+            if tab == "Feeds" { removeFeed(app, "Quanta Magazine") }
         }
+    }
+
+    @MainActor
+    private func removeFeed(_ app: XCUIApplication, _ name: String) {
+        let row = app.cells.containing(.staticText, identifier: name).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "No \(name) row")
+        row.swipeLeft()
+        // A long swipe asks straight away; a short one shows the button first.
+        let confirm = app.alerts.buttons["Remove feed"]
+        if !confirm.waitForExistence(timeout: 3) { app.buttons["Remove"].firstMatch.tap() }
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "No question before removing")
+        confirm.tap()
+        stay(app, seconds: 4, "after removing a feed")
+        XCTAssertFalse(row.exists, "\(name) is still listed")
     }
 
     @MainActor

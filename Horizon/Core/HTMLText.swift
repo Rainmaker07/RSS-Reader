@@ -12,7 +12,12 @@ enum HTMLText {
     }
 
     static func wordCount(_ text: String) -> Int {
-        text.split(whereSeparator: \.isWhitespace).count
+        // Chinese and Japanese don't put spaces between words, which average about two characters.
+        text.split(whereSeparator: \.isWhitespace).count + unspacedCount(text) / 2
+    }
+
+    static func unspacedCount(_ text: String) -> Int {
+        text.unicodeScalars.count { (0x3040...0x30FF).contains($0.value) || (0x3400...0x9FFF).contains($0.value) }
     }
 
     static func escape(_ s: String) -> String {
@@ -63,7 +68,8 @@ enum HTMLText {
     }
 
     static func attribute(_ name: String, in tag: String) -> String? {
-        let pattern = #"(?is)\b"# + name + #"\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#
+        // "src" must not match inside "data-src".
+        let pattern = #"(?is)(?<![\w-])"# + name + #"\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#
         guard let regex = try? NSRegularExpression(pattern: pattern),
               let m = regex.firstMatch(in: tag, range: NSRange(tag.startIndex..., in: tag)) else { return nil }
         for group in 1...3 {
@@ -83,7 +89,9 @@ enum HTMLText {
         for tag in tags("img", in: html) {
             if let w = attribute("width", in: tag).flatMap({ Int($0) }), w < 60 { continue }
             if let h = attribute("height", in: tag).flatMap({ Int($0) }), h < 60 { continue }
-            guard let src = attribute("src", in: tag), !src.hasPrefix("data:"),
+            // Pages that load pictures late keep the real address elsewhere.
+            guard let src = [attribute("data-src", in: tag), attribute("src", in: tag)].compactMap({ $0 })
+                .first(where: { !$0.isEmpty && !$0.hasPrefix("data:") }),
                   let url = resolve(src, base: base) else { continue }
             return url
         }

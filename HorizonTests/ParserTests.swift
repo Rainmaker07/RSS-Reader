@@ -75,6 +75,17 @@ struct ParserTests {
         #expect(feed.items[0].image == "https://example.com/l.jpg" && feed.items[0].imageWidth == 1200)
     }
 
+    @Test func unlabelledPicturesAndLeadingBlankLines() throws {
+        let feed = try #require(parse("""
+
+        <?xml version="1.0"?><rss xmlns:media="http://search.yahoo.com/mrss/"><channel><title>T</title>
+        <item><title>One</title><guid>1</guid><media:content width="460" url="https://example.com/p.jpg?width=460"/></item></channel></rss>
+        """))
+        #expect(feed.items[0].image == "https://example.com/p.jpg?width=460" && feed.items[0].imageWidth == 460)
+        #expect(HTMLText.firstImage(in: "<img data-src='/real.jpg' src='data:image/gif;base64,x'>", base: base) == "https://example.com/real.jpg")
+        #expect(HTMLText.wordCount("你好世界") == 3)
+    }
+
     @Test func rejectsWebPages() {
         #expect(parse("<!doctype html><html><body><p>Hello</p></body></html>") == nil)
         #expect(parse("{\"hello\":1}") == nil)

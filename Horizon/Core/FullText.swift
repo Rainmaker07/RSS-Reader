@@ -3,6 +3,7 @@ import WebKit
 
 struct FullArticle: Sendable {
     var html: String
+    var image: String?
     var words: Int
 }
 
@@ -10,12 +11,14 @@ struct FullArticle: Sendable {
 /// the first few lines. Pages load with the sign-ins made inside Horizon.
 enum FullText {
     static let settingKey = "fullText"
+    /// Raise this when Extract.js improves, so stories already read are cleaned up too.
+    static let version = 1
 
     static func shouldFetch(link: URL, feedWords: Int, siteURL: String) -> Bool {
         guard ["http", "https"].contains(link.scheme?.lowercased()) else { return false }
-        // A long entry pointing somewhere else is commentary on that page, not a
-        // teaser for it, so it stays as written.
-        if feedWords <= 60 { return true }
+        // An entry pointing at another site is commentary on that page, not a teaser
+        // for it, unless it says next to nothing itself.
+        if feedWords <= 15 { return true }
         guard let home = URL(string: siteURL) else { return true }
         return name(of: link) == name(of: home)
     }
@@ -33,12 +36,25 @@ enum FullText {
     static func isFuller(words: Int, than feedWords: Int) -> Bool {
         words > feedWords * 13 / 10 + 50
     }
+
+    /// Cookie notices, robot checks and home pages can stand in for the story.
+    /// The real one repeats at least some of the words the feed used.
+    static func isAbout(_ text: String, page: String) -> Bool {
+        func words(_ s: String) -> Set<String> {
+            Set(s.lowercased().split { !$0.isLetter }.filter { $0.count >= 4 }.map(String.init))
+        }
+        let expected = words(text)
+        // Too little to go on, or a language written without spaces.
+        guard expected.count >= 4, HTMLText.unspacedCount(text) == 0 else { return true }
+        return expected.intersection(words(page)).count * 10 >= expected.count * 3
+    }
 }
 
 /// Loads one page off screen and runs Mozilla's Readability over it.
 @MainActor
 final class PageLoader: NSObject, WKNavigationDelegate {
     private let view: WKWebView
+    private var status = 200
 
     override init() {
         let config = WKWebViewConfiguration()
@@ -73,20 +89,16 @@ final class PageLoader: NSObject, WKNavigationDelegate {
             // Lets pages that build themselves with scripts finish.
             try await Task.sleep(for: .seconds(1))
 
-            guard let url = Bundle.main.url(forResource: "Readability", withExtension: "js") else { return nil }
-            let script = try String(contentsOf: url, encoding: .utf8) + """
-
-            const page = document.cloneNode(true);
-            // Readability can mistake a site's menu trail for the start of the story.
-            page.querySelectorAll('nav, select, [role="navigation"], [class*="breadcrumb" i], [id*="breadcrumb" i], [aria-label*="breadcrumb" i]')
-                .forEach(e => { if (e !== page.body && !e.querySelector('article, h1')) e.remove(); });
-            const found = new Readability(page).parse();
-            return found ? found.content : null;
-            """
+            guard status < 400,
+                  let readability = Bundle.main.url(forResource: "Readability", withExtension: "js"),
+                  let extract = Bundle.main.url(forResource: "Extract", withExtension: "js") else { return nil }
+            let script = try String(contentsOf: readability, encoding: .utf8) + "\n"
+                + String(contentsOf: extract, encoding: .utf8)
             // A separate world, so the page's own scripts can't interfere.
             let result = try await view.callAsyncJavaScript(script, contentWorld: .defaultClient)
-            guard let html = result as? String else { return nil }
-            return FullArticle(html: html, words: HTMLText.wordCount(HTMLText.plain(html)))
+            guard let found = result as? [String: Any], let html = found["html"] as? String else { return nil }
+            return FullArticle(html: html, image: HTMLText.resolve(found["image"] as? String ?? "", base: nil),
+                               words: HTMLText.wordCount(HTMLText.plain(html)))
         } catch {
             return nil
         }
@@ -97,5 +109,11 @@ final class PageLoader: NSObject, WKNavigationDelegate {
         // Pages may not open other apps.
         let scheme = action.request.url?.scheme?.lowercased() ?? ""
         decisionHandler(["http", "https", "about", "blob", "data"].contains(scheme) ? .allow : .cancel)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                 decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
+        if response.isForMainFrame { status = (response.response as? HTTPURLResponse)?.statusCode ?? 200 }
+        decisionHandler(response.canShowMIMEType ? .allow : .cancel)
     }
 }

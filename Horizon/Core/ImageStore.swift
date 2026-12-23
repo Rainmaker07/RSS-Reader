@@ -22,7 +22,10 @@ actor ImageStore {
         if let task = inFlight[key] { return await task.value }
         let file = folder.appending(path: key)
         let task = Task.detached(priority: .utility) { () -> UIImage? in
-            if let data = try? Data(contentsOf: file), let image = UIImage(data: data) { return image }
+            if let data = try? Data(contentsOf: file), let image = UIImage(data: data) {
+                // Decoded here, so scrolling doesn't have to.
+                return image.preparingForDisplay() ?? image
+            }
             guard let (data, _) = try? await FeedClient.session.data(from: url), data.count < 30_000_000,
                   let image = Self.shrink(data, to: pixels) else { return nil }
             try? image.jpegData(compressionQuality: 0.85)?.write(to: file)

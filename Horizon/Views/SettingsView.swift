@@ -52,7 +52,7 @@ struct SettingsView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done", systemImage: "checkmark") { dismiss() } }
             }
             .fileImporter(isPresented: $isImporting, allowedContentTypes: [OPMLDocument.type, .xml, .data]) { read($0) }
-            .fileExporter(isPresented: $isExporting, document: export, contentType: .xml, defaultFilename: "Horizon feeds.opml") { result in
+            .fileExporter(isPresented: $isExporting, document: export, contentType: OPMLDocument.type, defaultFilename: "Horizon feeds") { result in
                 if case .failure(let error) = result { message = error.localizedDescription }
             }
             .alert(message ?? "", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {

@@ -73,7 +73,7 @@ enum OPML {
 struct OPMLDocument: FileDocument {
     static let type = UTType("org.opml.opml") ?? .xml
     static var readableContentTypes: [UTType] { [type, .xml] }
-    static var writableContentTypes: [UTType] { [.xml] }
+    static var writableContentTypes: [UTType] { [type] }
     var text: String
 
     init(text: String) { self.text = text }

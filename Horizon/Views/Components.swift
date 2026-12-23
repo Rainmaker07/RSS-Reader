@@ -41,6 +41,7 @@ struct StoryImage: View {
     var url: URL
     var pixels: Int
     @State private var image: UIImage?
+    @State private var shown: URL?
 
     var body: some View {
         Color(.secondarySystemFill)
@@ -51,11 +52,14 @@ struct StoryImage: View {
             }
             .clipped()
             .task(id: url) {
+                // Coming back to a list runs this again; the picture is already here.
+                guard shown != url else { return }
                 image = nil
                 let loaded = await ImageStore.shared.image(for: url, pixels: pixels)
                 // The row may have moved on to another story while this was loading.
                 guard !Task.isCancelled else { return }
                 withAnimation(.easeOut(duration: 0.2)) { image = loaded }
+                shown = loaded == nil ? nil : url
             }
             .accessibilityHidden(true)
     }

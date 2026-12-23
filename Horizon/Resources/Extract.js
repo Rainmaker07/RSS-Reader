@@ -35,6 +35,8 @@ for (const e of story.querySelectorAll('p, div, section, footer, a, span, button
 }
 
 story.querySelectorAll('button, input, select, textarea, dialog').forEach(e => e.remove());
+// Notes meant only for screen readers on the original page.
+story.querySelectorAll('a span').forEach(e => { if (/^\s*\(?opens (in )?(a )?new (tab|window)\)?\s*$/i.test(e.textContent)) e.remove(); });
 
 // Short lists of links above the first real paragraph are menus.
 const opening = [...story.querySelectorAll('p, div')].find(e =>

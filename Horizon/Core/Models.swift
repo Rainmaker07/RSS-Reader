@@ -43,6 +43,9 @@ final class Article {
     /// The whole story, read from the publisher's page.
     var fullHTML: String?
     var fullWords: Int = 0
+    var fullImage: String?
+    /// Below `FullText.version` when the full story should be read again.
+    var fullVersion: Int = 0
     var isRead: Bool = false
     var isSaved: Bool = false
     var feedURL: String = ""
@@ -59,6 +62,10 @@ final class Article {
     var imageURL: URL? { image.flatMap { URL(string: $0) } }
     /// Small thumbnails look blurry as a lead picture.
     var hasLargeImage: Bool { image != nil && (imageWidth == 0 || imageWidth >= 600) }
+    /// Some feeds only send a thumbnail, so prefer the page's own lead picture then.
+    func leadImage(full: Bool) -> String? {
+        full && image != nil && !hasLargeImage ? fullImage ?? image : image
+    }
     var minutes: Int { max(1, Int((Double(max(words, fullWords)) / 230).rounded())) }
 
     static let longReadWords = 1200

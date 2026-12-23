@@ -72,21 +72,46 @@ struct LibraryTests {
         #expect(a.minutes == 2)
     }
 
-    @Test func cutsThePageFooterAtTheCommentCount() {
-        let story = "<p>\(String(repeating: "word ", count: 200))</p><p>Readers left 16 comments on it.</p>"
-        let footer = "<div><a href='/c'><span>16</span> Comments</a></div><p>Follow topics and authors</p><ul><li>Someone</li><li></li></ul>"
-        let cut = ReaderPage.removePageFooter(from: story + footer)
-        #expect(cut.contains("Readers left 16 comments"))
-        #expect(!cut.contains("Follow topics"))
-        #expect(!cut.contains("<span>16</span>"))
-        let above = "<p><a href='/c'>16 Comments</a></p>" + story
-        #expect(ReaderPage.removePageFooter(from: above) == above)
+    @Test func cutsThePageFooterAtTheCommentLine() async throws {
+        let paragraph = "<p>\(String(repeating: "Words that make up a long enough story. ", count: 8))</p>"
+        let story = String(repeating: paragraph, count: 6)
+        for line in ["<a href='/c'><span>16</span> Comments</a>", "Comment on this article", "View all comments (3)"] {
+            let page = "<html><head><title>Fox</title></head><body><article><h1>Fox</h1>\(story)<p>Readers left 16 comments on it.</p>\(paragraph)<p>\(line)</p><p>Follow topics and authors from this story.</p><ul><li>Someone else</li><li></li></ul></article></body></html>"
+            let full = try #require(await PageLoader.article(in: page, baseURL: URL(string: "https://example.com/fox")))
+            #expect(full.html.contains("Readers left 16 comments"))
+            #expect(!full.html.contains("Follow topics"))
+            #expect(!full.html.contains("Someone else"))
+        }
+    }
+
+    @Test func refreshKeepsTheFullStoryUntilItIsReadAgain() throws {
+        let feed = library.subscribe(to: found([item("a")]), folder: "")
+        let a = try #require(article("a"))
+        library.apply(FullArticle(html: "<p>Everything</p>", words: 500), to: a)
+        var changed = item("a")
+        changed.html = "<p>Hello again there</p>"
+        library.merge(found([changed]).feed, into: feed)
+        #expect(a.fullHTML != nil && a.fullVersion != FullText.version)
+        library.apply(FullArticle(html: "<p>Newer</p>", words: 400), to: a)
+        #expect(a.fullHTML == "<p>Newer</p>" && a.fullVersion == FullText.version)
+    }
+
+    @Test func recognisesPagesThatAreNotTheStory() {
+        let teaser = "Samsung induction cooktop warns before water boils over"
+        #expect(!FullText.isAbout(teaser, page: "We value your privacy. Accept cookies from our partners to continue."))
+        #expect(FullText.isAbout(teaser, page: "The induction cooktop from Samsung listens for water and warns you."))
+    }
+
+    @Test func importRepairsAddresses() {
+        #expect(library.importFeeds([.init(title: "A", url: "feed://a.example/feed", siteURL: nil, folder: "")]) == 1)
+        #expect(library.feeds.first?.url == "https://a.example/feed")
     }
 
     @Test func leavesCommentaryOnOtherSitesAlone() {
         let elsewhere = URL(string: "https://www.apple.com/news")!
         #expect(!FullText.shouldFetch(link: elsewhere, feedWords: 200, siteURL: "https://daringfireball.net/"))
-        #expect(FullText.shouldFetch(link: elsewhere, feedWords: 10, siteURL: "https://daringfireball.net/"))
+        #expect(!FullText.shouldFetch(link: elsewhere, feedWords: 40, siteURL: "https://daringfireball.net/"))
+        #expect(FullText.shouldFetch(link: elsewhere, feedWords: 1, siteURL: "https://news.example/"))
         #expect(FullText.shouldFetch(link: URL(string: "https://www.bbc.com/news/1")!, feedWords: 200, siteURL: "https://www.bbc.co.uk/news"))
     }
 
@@ -121,11 +146,12 @@ struct LibraryTests {
         let a = Article(uid: "1", feedURL: "f", published: .now)
         a.title = "<script>x</script>"
         a.image = "https://example.com/a.jpg"
-        a.html = "<img src=\"https://example.com/a.jpg\"><script>bad()</script><p>Body</p><iframe src=\"https://video.example/1\"></iframe>"
+        a.html = "<img src=\"https://example.com/a.jpg\"><script>bad()</script><button>Menu</button><p class=\"x\" style=\"color:#000\">Body</p><iframe src=\"https://video.example/1\"></iframe>"
         let page = ReaderPage.html(for: a, css: "")
         #expect(page.components(separatedBy: "a.jpg").count == 2)
         #expect(!page.contains("<script"))
-        #expect(!page.contains("<iframe"))
+        #expect(!page.contains("<iframe") && !page.contains("Menu"))
+        #expect(page.contains("<p class=\"x\">Body</p>"))
         #expect(page.contains("href=\"https://video.example/1\""))
     }
 }

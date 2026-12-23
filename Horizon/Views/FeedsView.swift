@@ -87,7 +87,11 @@ struct FeedsView: View {
         }
         .alert("Remove \(removing?.title ?? "feed")?",
                isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { feed in
-            Button("Remove feed", role: .destructive) { library.unsubscribe(feed) }
+            Button("Remove feed", role: .destructive) {
+                // Let go of it first: a deleted feed must not be read again.
+                removing = nil
+                library.unsubscribe(feed)
+            }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
             Text("Its stories will be deleted from this iPhone. Stories you saved are kept.")

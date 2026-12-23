@@ -26,6 +26,7 @@ private struct ReaderPageView: View {
     @AppStorage("readerSize") private var size = 19.0
     @AppStorage(FullText.settingKey) private var showsFull = true
     @State private var isLoadingFull = false
+    @State private var hasOpened = false
     @State private var signIn: WebLink?
     @State private var showsText = false
     @State private var link: WebLink?
@@ -50,10 +51,10 @@ private struct ReaderPageView: View {
         // Reading the type size here rebuilds the styles when it changes.
         let _ = typeSize
         let full = showsFull && article.fullHTML != nil
-        return ArticleWebView(uid: "\(article.uid)|\(full ? article.fullWords : 0)",
+        return ArticleWebView(story: article.uid, version: full ? article.fullHTML?.utf8.count ?? 0 : 0,
                               css: ReaderPage.css(theme: theme, font: font, size: size),
                               html: { ReaderPage.html(for: article, css: $0, full: full) },
-                              base: article.linkURL, hasHero: article.image != nil) { url in
+                              base: article.linkURL, hasHero: article.leadImage(full: full) != nil) { url in
             if ["http", "https"].contains(url.scheme?.lowercased()) {
                 link = WebLink(url: url)
             } else if url.scheme == "mailto" {
@@ -89,7 +90,7 @@ private struct ReaderPageView: View {
                 .padding(.bottom, 8)
             }
         }
-        .task(id: showsFull) { await loadFull(article) }
+        .task(id: "\(showsFull)|\(article.fullVersion)") { await loadFull(article) }
         .background(theme.background(scheme).ignoresSafeArea())
         .toolbarColorScheme(theme.isDark(scheme) ? .dark : .light, for: .navigationBar, .bottomBar)
         .navigationBarTitleDisplayMode(.inline)
@@ -130,7 +131,9 @@ private struct ReaderPageView: View {
             if showsFull { Task { await loadFull(article, again: true) } }
         }) { SignInView(url: $0.url) }
         .onAppear {
-            library.markRead([article])
+            // Not again after switching tabs, or "Mark as unread" would be undone.
+            if !hasOpened { library.markRead([article]) }
+            hasOpened = true
             #if DEBUG
             if Demo.showText { showsText = true }
             #endif
@@ -223,7 +226,9 @@ private struct SafariView: UIViewControllerRepresentable {
 }
 
 private struct ArticleWebView: UIViewRepresentable {
-    var uid: String
+    var story: String
+    /// Changes when the full story replaces the feed's text.
+    var version: Int
     var css: String
     var html: (String) -> String
     var base: URL?
@@ -248,11 +253,14 @@ private struct ArticleWebView: UIViewRepresentable {
         c.onLink = onLink
         // Lead pictures run up behind the glass buttons.
         view.scrollView.contentInsetAdjustmentBehavior = hasHero ? .never : .always
-        if c.uid != uid {
-            c.uid = uid
+        c.html = html
+        c.base = base
+        if c.story != story || c.version != version {
+            c.keepPlace = c.story == story
+            c.story = story
+            c.version = version
             c.css = css
-            c.isLoading = true
-            view.loadHTMLString(html(css), baseURL: base)
+            c.load(view)
         } else if c.css != css {
             c.css = css
             if !c.isLoading { c.applyStyles(view) }
@@ -260,10 +268,28 @@ private struct ArticleWebView: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate {
-        var uid: String?
+        var story: String?
+        var version = 0
         var css = ""
+        var html: (String) -> String = { _ in "" }
+        var base: URL?
+        var keepPlace = false
         var isLoading = false
         var onLink: (URL) -> Void = { _ in }
+        private var place: CGFloat = 0
+
+        func load(_ view: WKWebView) {
+            let scroll = view.scrollView
+            place = keepPlace ? scroll.contentOffset.y + scroll.adjustedContentInset.top : 0
+            isLoading = true
+            view.loadHTMLString(html(css), baseURL: base)
+        }
+
+        /// iOS ends the web process when memory runs low, which leaves a blank page.
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            keepPlace = true
+            load(webView)
+        }
 
         /// Swaps the stylesheet in place so changing text size keeps your spot.
         func applyStyles(_ view: WKWebView) {
@@ -274,17 +300,27 @@ private struct ArticleWebView: UIViewRepresentable {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             isLoading = false
             applyStyles(webView)
+            if place > 40 {
+                webView.callAsyncJavaScript("window.scrollTo(0, y)", arguments: ["y": place], in: nil, in: .defaultClient)
+            }
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
             if action.navigationType == .linkActivated {
-                if let url = action.request.url { onLink(url) }
+                guard let url = action.request.url else { return decisionHandler(.cancel) }
+                // Footnotes and other jumps within the story.
+                if url.fragment() != nil, let base, bare(url) == bare(base) { return decisionHandler(.allow) }
+                onLink(url)
                 decisionHandler(.cancel)
             } else {
                 // Only the page we built may load; redirects and frames may not.
                 decisionHandler(isLoading && action.targetFrame?.isMainFrame == true ? .allow : .cancel)
             }
+        }
+
+        private func bare(_ url: URL) -> String {
+            String(url.absoluteString.prefix { $0 != "#" })
         }
     }
 }

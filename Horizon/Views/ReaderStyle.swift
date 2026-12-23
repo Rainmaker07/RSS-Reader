@@ -106,13 +106,16 @@ enum ReaderPage {
     static func html(for article: Article, css: String, full: Bool = false) -> String {
         let fullHTML = full ? article.fullHTML : nil
         var body = HTMLText.replace(fullHTML ?? article.html, #"(?is)<(script|style|form|object)\b.*?</\1\s*>"#, "")
+        body = HTMLText.replace(body, #"(?is)<button\b.*?</button\s*>|</?(?:meta|base|link|input)\b[^>]*>"#, "")
+        // Colours and sizes meant for the publisher's page can be unreadable on ours.
+        body = HTMLText.replace(body, #"(?i)(<[a-z][^>]*?)\sstyle\s*=\s*(?:"[^"]*"|'[^']*')"#, "$1")
         body = videoLinks(body)
         var hero = ""
-        if let image = article.image {
+        if let image = article.leadImage(full: fullHTML != nil) {
             hero = "<img class=\"hero\" alt=\"\" src=\"\(HTMLText.escape(image))\">"
             body = removeImage(image, from: body, base: article.linkURL)
             // A page often repeats the lead picture at another size, under another address.
-            if fullHTML != nil { body = removePageFooter(from: removeOpeningImage(from: body)) }
+            if fullHTML != nil { body = removeOpeningImage(from: body) }
         }
         let date = article.published.formatted(date: .abbreviated, time: .shortened)
         let by = article.author.map { "<p class=\"by\">\(HTMLText.escape($0)), \(date)</p>" } ?? "<p class=\"by\">\(date)</p>"
@@ -142,23 +145,6 @@ enum ReaderPage {
         guard let tag = HTMLText.tags("img", in: html).first, let range = html.range(of: tag),
               HTMLText.plain(String(html[..<range.lowerBound])).count < 200 else { return html }
         return html.replacingCharacters(in: range, with: "")
-    }
-
-    /// A line that is only a comment count ("16 Comments") starts the page's footer:
-    /// cut from there. The same line above the story, or comments mentioned in a
-    /// sentence, are left alone.
-    static func removePageFooter(from html: String) -> String {
-        let gap = #"(?:\s|&nbsp;|<[^>]+>)*"#
-        let count = "(?:\\d[\\d,.]*K?\(gap)Comments?|Comments?\(gap)\\(\(gap)\\d[\\d,]*\(gap)\\))"
-        let line = "(?i)<(p|div|a|span|button|h[1-6]|li)\\b[^>]*>\(gap)\(count)\(gap)</\\1\\s*>"
-        func words(_ part: Substring) -> Int { HTMLText.wordCount(HTMLText.plain(String(part))) }
-        var start = html.startIndex
-        while let found = html.range(of: line, options: .regularExpression, range: start..<html.endIndex) {
-            let after = words(html[found.upperBound...])
-            if after < 150, words(html[..<found.lowerBound]) > after { return String(html[..<found.lowerBound]) }
-            start = found.upperBound
-        }
-        return html
     }
 
     /// Embedded players need scripts, so they become plain links.
