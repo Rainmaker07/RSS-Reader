@@ -5,6 +5,10 @@ const wordsIn = text => (text.match(/\S+/g) || []).length;
 const linkWords = e => [...e.querySelectorAll('a')].reduce((n, a) => n + wordsIn(a.textContent), 0);
 
 const page = document.cloneNode(true);
+// Icons lose the page's sizing and would fill the screen. Only the live page knows how big they are.
+const drawings = [...page.querySelectorAll('svg')];
+[...document.querySelectorAll('svg')].map(e => e.getBoundingClientRect())
+    .forEach((box, i) => { if (box.width < 120 || box.height < 60) drawings[i].remove(); });
 // Readability can mistake a site's menu trail for the start of the story.
 page.querySelectorAll('nav, [role="navigation"], [class*="breadcrumb" i], [id*="breadcrumb" i], [aria-label*="breadcrumb" i]')
     .forEach(e => { if (e !== page.body && !e.querySelector('article, h1')) e.remove(); });
