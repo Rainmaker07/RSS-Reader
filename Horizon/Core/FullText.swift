@@ -68,13 +68,6 @@ final class PageLoader: NSObject, WKNavigationDelegate {
         return parts.count == 2 ? parts.joined(separator: "\n") : nil
     }()
 
-    /// Nobody sees this page, and only the addresses of its pictures are needed.
-    private static let textOnly = Task { @MainActor () -> WKContentRuleList? in
-        let rules = #"[{"trigger":{"url-filter":".*","resource-type":["image","media","font"]},"action":{"type":"block"}}]"#
-        return try? await WKContentRuleListStore.default()?
-            .compileContentRuleList(forIdentifier: "text-only", encodedContentRuleList: rules)
-    }
-
     override init() {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
@@ -87,20 +80,14 @@ final class PageLoader: NSObject, WKNavigationDelegate {
     /// `feed` and `title` are what the feed showed, so none of it gets lost.
     static func article(at url: URL, feed: String = "", title: String = "") async -> FullArticle? {
         let loader = PageLoader()
-        await loader.skipPictures()
         loader.view.load(URLRequest(url: url, timeoutInterval: 20))
         return await loader.read(feed: feed, title: title)
     }
 
     static func article(in html: String, baseURL: URL?, feed: String = "", title: String = "") async -> FullArticle? {
         let loader = PageLoader()
-        await loader.skipPictures()
         loader.view.loadHTMLString(html, baseURL: baseURL)
         return await loader.read(feed: feed, title: title)
-    }
-
-    private func skipPictures() async {
-        if let rules = await Self.textOnly.value { view.configuration.userContentController.add(rules) }
     }
 
     private func read(feed: String, title: String) async -> FullArticle? {

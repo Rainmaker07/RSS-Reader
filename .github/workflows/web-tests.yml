@@ -1,0 +1,30 @@
+name: Web tests
+on:
+  push:
+    branches: [claude/brave-faraday-adob2a]
+    paths: ['.github/workflows/web-tests.yml']
+permissions:
+  contents: read
+jobs:
+  repeat:
+    runs-on: macos-26-intel
+    strategy: { fail-fast: false, matrix: { machine: [1, 2] } }
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: |
+          HEAD=$(git rev-parse HEAD)
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json,re,sys
+          f=[(r,d) for r,ds in json.load(sys.stdin)["devices"].items() if re.search(r"\.iOS(-\d+)+$",r) for d in ds if d["name"].startswith("iPhone")]
+          f.sort(key=lambda x:([int(n) for n in x[0].split("iOS-")[1].split("-")],x[1]["name"].endswith("Pro")))
+          print(f[-1][1]["udid"])')
+          xcrun simctl boot "$UDID"
+          build() { xcodebuild build-for-testing -project Horizon.xcodeproj -scheme Horizon -destination "id=$UDID" -derivedDataPath $1 CODE_SIGNING_ALLOWED=NO > build.log 2>&1 || { grep error: build.log; exit 1; }; }
+          git checkout -q c8b7383; build skip
+          git checkout -q "$HEAD"; build plain
+          for r in 1 2 3 4 5 6 7 8; do for v in skip plain; do
+            xcodebuild test-without-building -project Horizon.xcodeproj -scheme Horizon -destination "id=$UDID" -derivedDataPath $v -only-testing:HorizonTests/LibraryTests -parallel-testing-enabled NO > t.log 2>&1
+            echo "ROUND $r $v $(LC_ALL=C grep -aE 'Test run with' t.log | head -1) NIL=$(LC_ALL=C grep -a 'recorded an issue' t.log | LC_ALL=C grep -ac 'nil')"
+          done; done
