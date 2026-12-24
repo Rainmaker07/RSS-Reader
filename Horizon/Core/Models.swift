@@ -60,17 +60,22 @@ final class Article {
         self.published = published
     }
 
-    var storyKey: String { story.isEmpty ? Article.storyKey(link: link) ?? uid : story }
+    var storyKey: String { story.isEmpty ? uid : story }
+
+    /// Raise this when `storyKey(link:)` changes, so stored stories are keyed again.
+    static let storyKeyVersion = 2
+    private static let trackingTags: Set = ["source", "ref", "smid", "cmp", "fbclid", "gclid", "partner"]
 
     /// The address without the tags publishers add to say which feed was clicked.
+    /// Nil for a home page, which some feeds give as the link of every story.
     static func storyKey(link: String?) -> String? {
         guard let link, var parts = URLComponents(string: link), parts.host != nil else { return nil }
+        if ["", "/"].contains(parts.path), parts.query == nil, parts.fragment == nil { return nil }
         parts.scheme = "https"
         parts.host = parts.host?.lowercased()
-        parts.fragment = nil
         let kept = parts.queryItems?.filter { item in
             let name = item.name.lowercased()
-            return !(name.hasPrefix("utm_") || name.hasPrefix("at_") || ["source", "ref", "smid"].contains(name))
+            return !(name.hasPrefix("utm_") || name.hasPrefix("at_") || trackingTags.contains(name))
         }
         parts.queryItems = kept?.isEmpty == false ? kept : nil
         return parts.string
@@ -87,6 +92,37 @@ final class Article {
     var minutes: Int { max(1, Int((Double(max(words, fullWords)) / 230).rounded())) }
 
     static let longReadWords = 1200
+
+    /// Writes only real changes. Setting a stored property to the value it already has
+    /// would still save the story again and redraw every list showing it.
+    func set<Value: Equatable>(_ property: ReferenceWritableKeyPath<Article, Value>, to value: Value) {
+        if self[keyPath: property] != value { self[keyPath: property] = value }
+    }
+
+    func dropFullStory() {
+        set(\.fullHTML, to: nil)
+        set(\.fullWords, to: 0)
+        set(\.fullImage, to: nil)
+    }
+}
+
+extension FetchDescriptor where T == Article {
+    /// Newest first, with only what a list shows. The text of each story, by far the
+    /// largest part, is read when it is needed.
+    static func list(_ filter: Predicate<Article>? = nil) -> Self {
+        var descriptor = Self(predicate: filter, sortBy: [SortDescriptor(\.published, order: .reverse)])
+        descriptor.propertiesToFetch = [\.uid, \.title, \.link, \.image, \.imageWidth, \.published, \.words, \.fullWords,
+                                        \.story, \.isRead, \.isSaved, \.feedURL, \.feedTitle]
+        return descriptor
+    }
+}
+
+extension Array where Element == Feed {
+    var folderNames: [String] {
+        Set(map(\.folder)).subtracting([""]).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    func addresses(inFolder name: String) -> Set<String> { Set(filter { $0.folder == name }.map(\.url)) }
 }
 
 extension Array where Element == Article {

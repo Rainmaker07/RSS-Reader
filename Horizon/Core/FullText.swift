@@ -14,7 +14,7 @@ struct FullArticle: Sendable {
 enum FullText {
     static let settingKey = "fullText"
     /// Raise this when Extract.js improves, so stories already read are cleaned up too.
-    static let version = 5
+    static let version = 6
 
     static func shouldFetch(link: URL, feedWords: Int, siteURL: String) -> Bool {
         guard ["http", "https"].contains(link.scheme?.lowercased()) else { return false }
@@ -57,6 +57,23 @@ enum FullText {
 final class PageLoader: NSObject, WKNavigationDelegate {
     private let view: WKWebView
     private var status = 200
+    /// When the page itself, rather than what it pulls in, began to arrive.
+    private var arrived: ContinuousClock.Instant?
+
+    /// Readability followed by our own clean-up.
+    private static let script: String? = {
+        let parts = ["Readability", "Extract"].compactMap { name in
+            Bundle.main.url(forResource: name, withExtension: "js").flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+        }
+        return parts.count == 2 ? parts.joined(separator: "\n") : nil
+    }()
+
+    /// Nobody sees this page, and only the addresses of its pictures are needed.
+    private static let textOnly = Task { @MainActor () -> WKContentRuleList? in
+        let rules = #"[{"trigger":{"url-filter":".*","resource-type":["image","media","font"]},"action":{"type":"block"}}]"#
+        return try? await WKContentRuleListStore.default()?
+            .compileContentRuleList(forIdentifier: "text-only", encodedContentRuleList: rules)
+    }
 
     override init() {
         let config = WKWebViewConfiguration()
@@ -70,33 +87,36 @@ final class PageLoader: NSObject, WKNavigationDelegate {
     /// `feed` and `title` are what the feed showed, so none of it gets lost.
     static func article(at url: URL, feed: String = "", title: String = "") async -> FullArticle? {
         let loader = PageLoader()
+        await loader.skipPictures()
         loader.view.load(URLRequest(url: url, timeoutInterval: 20))
         return await loader.read(feed: feed, title: title)
     }
 
     static func article(in html: String, baseURL: URL?, feed: String = "", title: String = "") async -> FullArticle? {
         let loader = PageLoader()
+        await loader.skipPictures()
         loader.view.loadHTMLString(html, baseURL: baseURL)
         return await loader.read(feed: feed, title: title)
+    }
+
+    private func skipPictures() async {
+        if let rules = await Self.textOnly.value { view.configuration.userContentController.add(rules) }
     }
 
     private func read(feed: String, title: String) async -> FullArticle? {
         defer { view.stopLoading() }
         do {
-            // Some pages never stop loading adverts, so give up waiting after 15 seconds.
-            var waited = 0
+            let clock = ContinuousClock()
+            let deadline = clock.now + .seconds(15)
             repeat {
-                try await Task.sleep(for: .milliseconds(250))
-                waited += 1
-            } while view.isLoading && waited < 60
+                try await Task.sleep(for: .milliseconds(100))
+                // Some pages never stop loading adverts. The story is there long before.
+                if let arrived, clock.now - arrived > .seconds(6), await isParsed() { break }
+            } while view.isLoading && clock.now < deadline
             // Lets pages that build themselves with scripts finish.
             try await Task.sleep(for: .seconds(1))
 
-            guard status < 400,
-                  let readability = Bundle.main.url(forResource: "Readability", withExtension: "js"),
-                  let extract = Bundle.main.url(forResource: "Extract", withExtension: "js") else { return nil }
-            let script = try String(contentsOf: readability, encoding: .utf8) + "\n"
-                + String(contentsOf: extract, encoding: .utf8)
+            guard status < 400, let script = Self.script else { return nil }
             // A separate world, so the page's own scripts can't interfere.
             let result = try await view.callAsyncJavaScript(script, arguments: ["feed": feed, "title": title],
                                                             contentWorld: .defaultClient)
@@ -108,6 +128,13 @@ final class PageLoader: NSObject, WKNavigationDelegate {
             return nil
         }
     }
+
+    private func isParsed() async -> Bool {
+        let state = try? await view.callAsyncJavaScript("return document.readyState", contentWorld: .defaultClient)
+        return (state as? String).map { $0 != "loading" } ?? false
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { arrived = .now }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {

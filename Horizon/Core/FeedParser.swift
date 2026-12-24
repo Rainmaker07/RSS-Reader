@@ -6,6 +6,8 @@ struct ParsedItem: Sendable {
     var author: String?
     var link: String?
     var html = ""
+    /// The words in `html`, worked out while still off the main thread.
+    var text: String?
     var image: String?
     var imageWidth = 0
     var published: Date?
@@ -22,7 +24,7 @@ enum FeedParser {
     static func parse(_ data: Data, url: URL) -> ParsedFeed? {
         // A blank line before the XML declaration is common, and the parser rejects it.
         let data = Data(data.drop { [0x20, 0x09, 0x0A, 0x0D, 0xEF, 0xBB, 0xBF].contains($0) })
-        let feed = data.first == UInt8(ascii: "{") ? parseJSON(data) : XMLFeedReader().read(data)
+        let feed = data.first == UInt8(ascii: "{") ? parseJSON(data) : parseXML(data)
         guard var feed else { return nil }
 
         let base = feed.siteURL.flatMap { URL(string: $0, relativeTo: url)?.absoluteURL } ?? url
@@ -33,7 +35,9 @@ enum FeedParser {
             var item = item
             item.link = item.link.flatMap { HTMLText.resolve($0, base: base) }
             item.title = HTMLText.plain(item.title)
-            if item.title.isEmpty { item.title = String(HTMLText.plain(item.html).prefix(90)) }
+            let text = HTMLText.plain(item.html)
+            item.text = text
+            if item.title.isEmpty { item.title = String(text.prefix(90)) }
             if item.id.isEmpty { item.id = item.link ?? item.title }
             guard !item.id.isEmpty, !item.title.isEmpty else { return nil }
             let itemBase = item.link.flatMap { URL(string: $0) } ?? base
@@ -46,6 +50,35 @@ enum FeedParser {
         var seen = Set<String>()
         feed.items = feed.items.filter { item in item.link.map { seen.insert($0 + "|" + item.title).inserted } ?? true }
         return feed
+    }
+
+    private static func parseXML(_ data: Data) -> ParsedFeed? {
+        let first = XMLFeedReader().read(data)
+        if let first, first.isComplete { return first.feed }
+        // One bare "&" or "&nbsp;" stops the parser, so mend those and see if more comes out.
+        guard let mended = mend(data), let second = XMLFeedReader().read(mended),
+              second.feed.items.count > first?.feed.items.count ?? 0 else { return first?.feed }
+        return second.feed
+    }
+
+    private static func mend(_ data: Data) -> Data? {
+        guard let text = String(data: data, encoding: .utf8) else { return nil }
+        let clean = HTMLText.replace(text, #"[\x00-\x08\x0B\x0C\x0E-\x1F]"#, "")
+        let known: Set = ["amp", "lt", "gt", "quot", "apos"]
+        var out = ""
+        var rest = clean[...]
+        while let start = rest.firstIndex(of: "&") {
+            out += rest[..<start]
+            rest = rest[start...].dropFirst()
+            guard let end = rest.prefix(12).firstIndex(of: ";"), let value = HTMLText.character(rest[..<end]) else {
+                out += "&amp;"
+                continue
+            }
+            let name = rest[..<end]
+            out += name.hasPrefix("#") || known.contains(String(name)) ? "&\(name);" : value
+            rest = rest[end...].dropFirst()
+        }
+        return Data((out + rest).utf8)
     }
 
     // MARK: JSON Feed
@@ -109,23 +142,28 @@ enum FeedParser {
 
 enum FeedDate {
     /// Slow to create, so made once.
-    private static let formatters: [DateFormatter] = [
+    private static let email = formatters(
         "EEE, d MMM yyyy HH:mm:ss Z", "EEE, d MMM yyyy HH:mm:ss zzz", "EEE, d MMM yyyy HH:mm Z",
-        "d MMM yyyy HH:mm:ss Z", "d MMM yyyy HH:mm:ss zzz", "yyyy-MM-dd'T'HH:mm:ssXXXXX",
-        "yyyy-MM-dd'T'HH:mm:ss.SSSXXXXX", "yyyy-MM-dd'T'HH:mm:ssZ", "yyyy-MM-dd'T'HH:mmXXXXX",
-        "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd",
-    ].map {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = TimeZone(identifier: "UTC")
-        f.dateFormat = $0
-        return f
+        "d MMM yyyy HH:mm:ss Z", "d MMM yyyy HH:mm:ss zzz")
+    private static let iso = formatters(
+        "yyyy-MM-dd'T'HH:mm:ssXXXXX", "yyyy-MM-dd'T'HH:mm:ss.SSSXXXXX", "yyyy-MM-dd'T'HH:mm:ssZ",
+        "yyyy-MM-dd'T'HH:mmXXXXX", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd")
+
+    private static func formatters(_ formats: String...) -> [DateFormatter] {
+        formats.map {
+            let f = DateFormatter()
+            f.locale = Locale(identifier: "en_US_POSIX")
+            f.timeZone = TimeZone(identifier: "UTC")
+            f.dateFormat = $0
+            return f
+        }
     }
 
     static func parse(_ string: String) -> Date? {
         let s = string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return nil }
-        for formatter in formatters {
+        let isISO = s.prefix(4).allSatisfy(\.isNumber) && s.dropFirst(4).first == "-"
+        for formatter in isISO ? iso : email {
             if let date = formatter.date(from: s) { return date }
         }
         return nil
@@ -143,14 +181,14 @@ private final class XMLFeedReader: NSObject, XMLParserDelegate {
     /// Depth inside an Atom xhtml block, whose markup arrives as real elements.
     private var xhtmlDepth = 0
 
-    func read(_ data: Data) -> ParsedFeed? {
+    func read(_ data: Data) -> (feed: ParsedFeed, isComplete: Bool)? {
         let parser = XMLParser(data: data)
         parser.shouldResolveExternalEntities = false
         parser.delegate = self
         let complete = parser.parse()
         // A feed that breaks off halfway still has usable stories.
         guard isFeed, complete || !feed.items.isEmpty else { return nil }
-        return feed
+        return (feed, complete)
     }
 
     func parser(_ parser: XMLParser, didStartElement el: String, namespaceURI: String?,
@@ -174,7 +212,8 @@ private final class XMLFeedReader: NSObject, XMLParserDelegate {
             content = ""
             if let about = a["rdf:about"] { item?.id = about }
         case "link", "atom:link":
-            guard let href = a["href"] else { break }
+            // An Atom entry can also name the feed it was copied from.
+            guard let href = a["href"], parent != "source" else { break }
             let rel = a["rel"] ?? "alternate"
             if rel == "enclosure", item != nil, a["type"]?.hasPrefix("image/") == true {
                 if item?.image == nil { item?.image = href }

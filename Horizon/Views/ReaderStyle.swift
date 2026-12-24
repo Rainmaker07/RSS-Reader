@@ -109,7 +109,7 @@ enum ReaderPage {
         body = HTMLText.replace(body, #"(?is)<button\b.*?</button\s*>|</?(?:meta|base|link|input)\b[^>]*>"#, "")
         // Colours and sizes meant for the publisher's page can be unreadable on ours.
         body = HTMLText.replace(body, #"(?i)(<[a-z][^>]*?)\sstyle\s*=\s*(?:"[^"]*"|'[^']*')"#, "$1")
-        body = videoLinks(removeOpeningHeadline(from: body))
+        body = videoLinks(removeOpeningHeadline(from: fullHTML == nil ? removeOpeningMenus(from: body) : body))
         var hero = ""
         if let image = article.leadImage(full: fullHTML != nil) {
             hero = "<img class=\"hero\" alt=\"\" src=\"\(HTMLText.escape(image))\">"
@@ -149,6 +149,22 @@ enum ReaderPage {
         return html.replacingCharacters(in: range, with: "")
     }
 
+    /// NASA's feed includes the site's menu trail: short lists of links above the first
+    /// real paragraph. Extract.js does the same for full stories.
+    private static func removeOpeningMenus(from html: String) -> String {
+        let paragraphs = html.ranges(of: #"(?is)<p\b[^>]*>.*?</p\s*>"#, options: .regularExpression)
+        guard let opening = paragraphs.first(where: { HTMLText.wordCount(HTMLText.plain(String(html[$0]))) >= 15 })
+        else { return html }
+        var top = String(html[..<opening.lowerBound])
+        for range in top.ranges(of: #"(?is)<([ou]l)\b[^>]*>.*?</\1\s*>"#, options: .regularExpression).reversed() {
+            let list = String(top[range])
+            let isShort = list.components(separatedBy: "<li").dropFirst()
+                .allSatisfy { HTMLText.wordCount(HTMLText.plain("<li" + $0)) <= 12 }
+            if isShort, list.contains("<a "), !list.contains("<img") { top.removeSubrange(range) }
+        }
+        return top + html[opening.lowerBound...]
+    }
+
     private static func removeOpeningImage(from html: String) -> String {
         guard let tag = HTMLText.tags("img", in: html).first, let range = html.range(of: tag),
               HTMLText.plain(String(html[..<range.lowerBound])).count < 200 else { return html }
@@ -164,5 +180,17 @@ enum ReaderPage {
             html = html.replacingOccurrences(of: tag, with: link)
         }
         return html
+    }
+}
+
+private extension String {
+    func ranges(of pattern: String, options: CompareOptions) -> [Range<Index>] {
+        var found: [Range<Index>] = []
+        var start = startIndex
+        while start < endIndex, let range = range(of: pattern, options: options, range: start..<endIndex), !range.isEmpty {
+            found.append(range)
+            start = range.upperBound
+        }
+        return found
     }
 }

@@ -9,6 +9,7 @@ final class Library {
     private(set) var isRefreshing = false
     @ObservationIgnored let context: ModelContext
     @ObservationIgnored private var lastRefresh: Date?
+    @ObservationIgnored private var refreshing: Task<Void, Never>?
     /// Stories whose page had nothing more than the feed, this launch.
     @ObservationIgnored private var nothingMore: Set<String> = []
 
@@ -84,21 +85,31 @@ final class Library {
     }
 
     func markRead(_ articles: [Article], _ read: Bool = true) {
-        for article in withCopies(articles) where article.isRead != read { article.isRead = read }
+        for article in withCopies(articles) { article.set(\.isRead, to: read) }
         save()
     }
 
     func toggleSaved(_ article: Article) {
         let saved = !article.isSaved
-        for copy in withCopies([article]) { copy.isSaved = saved }
+        for copy in withCopies([article]) { copy.set(\.isSaved, to: saved) }
         save()
     }
 
     /// The stories, plus the same ones in other feeds.
     private func withCopies(_ articles: [Article]) -> [Article] {
         let keys = articles.map(\.story).filter { !$0.isEmpty }
-        let others = (try? context.fetch(FetchDescriptor<Article>(predicate: #Predicate { keys.contains($0.story) }))) ?? []
+        let others = (try? context.fetch(FetchDescriptor<Article>.list(#Predicate<Article> { keys.contains($0.story) }))) ?? []
         return articles + others
+    }
+
+    /// Stories stored by older builds have no key, or one made by older rules.
+    private func updateStoryKeys() {
+        let setting = "storyKeyVersion"
+        guard UserDefaults.standard.integer(forKey: setting) < Article.storyKeyVersion,
+              let all = try? context.fetch(FetchDescriptor<Article>.list()) else { return }
+        for article in all { article.set(\.story, to: Article.storyKey(link: article.link) ?? article.uid) }
+        save()
+        UserDefaults.standard.set(Article.storyKeyVersion, forKey: setting)
     }
 
     /// `again` reloads the page, for after signing in.
@@ -107,14 +118,11 @@ final class Library {
         guard let link = article.linkURL,
               FullText.shouldFetch(link: link, feedWords: article.words, siteURL: article.feed?.siteURL ?? article.feedURL)
         else {
-            if article.fullHTML != nil {
-                article.fullHTML = nil
-                article.fullWords = 0
-                article.fullImage = nil
-                save()
-            }
+            article.dropFullStory()
             return
         }
+        // Signing in can open up more than this one story.
+        if again { nothingMore.removeAll() }
         let isCurrent = article.fullHTML != nil && article.fullVersion == FullText.version
         guard again || (!isCurrent && !nothingMore.contains(uid)) else { return }
         let full = await PageLoader.article(at: link, feed: article.html, title: article.title)
@@ -130,12 +138,7 @@ final class Library {
               FullText.isAbout(teaser, page: full.page ?? HTMLText.plain(full.html)) else {
             nothingMore.insert(article.uid)
             // An older, messier copy is worse than what the feed sent.
-            if isOutdated, article.fullHTML != nil {
-                article.fullHTML = nil
-                article.fullWords = 0
-                article.fullImage = nil
-                save()
-            }
+            if isOutdated { article.dropFullStory() }
             return
         }
         article.fullHTML = full.html
@@ -150,10 +153,21 @@ final class Library {
         await refreshAll()
     }
 
+    /// Joins a refresh that is already running, so pulling down waits for it.
     func refreshAll() async {
-        guard !isRefreshing else { return }
+        if let refreshing { return await refreshing.value }
         isRefreshing = true
-        defer { isRefreshing = false }
+        let task = Task {
+            await refreshFeeds()
+            refreshing = nil
+            isRefreshing = false
+        }
+        refreshing = task
+        await task.value
+    }
+
+    private func refreshFeeds() async {
+        updateStoryKeys()
 
         // Goes round again for feeds that were added while this was running.
         var tried = Set<String>()
@@ -218,14 +232,26 @@ final class Library {
         let isFirst = feed.lastRefreshed == nil
         let stored = (try? context.fetch(FetchDescriptor<Article>(predicate: #Predicate { $0.feedURL == key }))) ?? []
         var known = Dictionary(stored.map { ($0.uid, $0) }, uniquingKeysWith: { a, _ in a })
-        if feed.siteURL == nil { feed.siteURL = parsed.siteURL }
+        if feed.siteURL == nil, let site = parsed.siteURL { feed.siteURL = site }
 
         // The identifier can change while the story stays the same.
         func story(_ link: String?, _ title: String) -> String? { link.map { $0 + "|" + title } }
         let byStory = Dictionary(stored.compactMap { a in story(a.link, a.title).map { ($0, a) } }, uniquingKeysWith: { a, _ in a })
 
+        // Links that several stories here share, as in live blogs, don't tell them apart.
+        let keys = parsed.items.map { Article.storyKey(link: $0.link) }
+        let shared = Dictionary(keys.compactMap { $0 }.map { ($0, 1) }, uniquingKeysWith: +).filter { $0.value > 1 }
+        // Stories already read or saved in another feed. Looked up once, if anything is new.
+        lazy var elsewhere: [Article] = {
+            let wanted = keys.compactMap { $0 }
+            let filter = #Predicate<Article> { $0.feedURL != key && ($0.isRead || $0.isSaved) && wanted.contains($0.story) }
+            return (try? context.fetch(FetchDescriptor<Article>.list(filter))) ?? []
+        }()
+        lazy var readElsewhere = Set(elsewhere.filter(\.isRead).map(\.story))
+        lazy var savedElsewhere = Set(elsewhere.filter(\.isSaved).map(\.story))
+
         var current = Set<String>()
-        for item in parsed.items {
+        for (item, itemKey) in zip(parsed.items, keys) {
             let uid = key + "|" + item.id
             guard current.insert(uid).inserted else { continue }
             let article: Article
@@ -238,31 +264,29 @@ final class Library {
                 article = Article(uid: uid, feedURL: key, published: min(item.published ?? now, now))
                 // A new feed shouldn't arrive with years of unread stories.
                 article.isRead = isFirst && now.timeIntervalSince(article.published) > 14 * 86_400
-                // Already read or saved in another feed.
-                if let key = Article.storyKey(link: item.link),
-                   let copies = try? context.fetch(FetchDescriptor<Article>(predicate: #Predicate { $0.story == key })) {
-                    if copies.contains(where: \.isRead) { article.isRead = true }
-                    article.isSaved = copies.contains(where: \.isSaved)
+                if let itemKey, shared[itemKey] == nil {
+                    if readElsewhere.contains(itemKey) { article.isRead = true }
+                    article.isSaved = savedElsewhere.contains(itemKey)
                 }
                 context.insert(article)
                 known[uid] = article
             }
             if article.feed == nil { article.feed = feed }
-            article.feedTitle = feed.title
-            article.title = item.title
-            article.author = item.author
-            article.link = item.link
-            article.story = Article.storyKey(link: item.link) ?? ""
-            article.image = item.image
-            article.imageWidth = item.imageWidth
+            article.set(\.feedTitle, to: feed.title)
+            article.set(\.title, to: item.title)
+            article.set(\.author, to: item.author)
+            article.set(\.link, to: item.link)
+            article.set(\.story, to: itemKey.flatMap { shared[$0] == nil ? $0 : nil } ?? article.uid)
+            article.set(\.image, to: item.image)
+            article.set(\.imageWidth, to: item.imageWidth)
             if article.html != item.html || article.text.isEmpty {
-                article.html = item.html
-                let text = HTMLText.plain(item.html)
+                article.set(\.html, to: item.html)
+                let text = item.text ?? HTMLText.plain(item.html)
                 if text != article.text {
                     article.text = text
                     article.words = HTMLText.wordCount(text)
                     // Read the page again next time, but keep the story until then.
-                    article.fullVersion = 0
+                    article.set(\.fullVersion, to: 0)
                     nothingMore.remove(article.uid)
                 }
             }

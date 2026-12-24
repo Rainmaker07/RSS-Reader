@@ -19,19 +19,15 @@ struct TodayView: View {
         self.showFeeds = showFeeds
         // Yesterday and today only, so the page has an end.
         let start = Calendar.current.date(byAdding: .day, value: -1, to: day) ?? day
-        _articles = Query(filter: #Predicate<Article> { $0.published >= start }, sort: \Article.published, order: .reverse)
-    }
-
-    private var folders: [String] {
-        Set(feeds.map(\.folder)).subtracting([""]).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        _articles = Query(FetchDescriptor<Article>.list(#Predicate<Article> { $0.published >= start }))
     }
 
     /// The choice, unless that folder has gone.
-    private var folder: String { folders.contains(chosenFolder) ? chosenFolder : "" }
+    private var folder: String { feeds.contains { $0.folder == chosenFolder } ? chosenFolder : "" }
 
     private var inFolder: [Article] {
         guard !folder.isEmpty else { return articles }
-        let urls = Set(feeds.filter { $0.folder == folder }.map(\.url))
+        let urls = feeds.addresses(inFolder: folder)
         return articles.filter { urls.contains($0.feedURL) }
     }
 
@@ -41,18 +37,20 @@ struct TodayView: View {
     }
 
     var body: some View {
+        let stories = visible
+        let folders = feeds.folderNames
         NavigationStack(path: $path) {
             Group {
                 if feeds.isEmpty {
                     WelcomeView()
-                } else if visible.isEmpty {
+                } else if stories.isEmpty {
                     empty
                 } else {
-                    list(visible).id(folder)
+                    list(stories).id(folder)
                 }
             }
             .safeAreaBar(edge: .top) {
-                if !folders.isEmpty { folderBar }
+                if !folders.isEmpty { folderBar(folders) }
             }
             .navigationTitle("Today")
             .navigationSubtitle(Text(day, format: .dateTime.weekday(.wide).day().month(.wide)))
@@ -123,7 +121,7 @@ struct TodayView: View {
         }
     }
 
-    private var folderBar: some View {
+    private func folderBar(_ folders: [String]) -> some View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 folderButton("All", "")

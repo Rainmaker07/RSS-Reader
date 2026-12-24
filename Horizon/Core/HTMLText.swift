@@ -34,6 +34,10 @@ enum HTMLText {
         "deg": "°", "euro": "€", "pound": "£", "times": "×", "eacute": "é", "egrave": "è",
         "aacute": "á", "agrave": "à", "ouml": "ö", "auml": "ä", "uuml": "ü", "szlig": "ß",
         "ntilde": "ñ", "ccedil": "ç", "iacute": "í", "oacute": "ó", "uacute": "ú",
+        "acirc": "â", "atilde": "ã", "aring": "å", "aelig": "æ", "ecirc": "ê", "euml": "ë", "icirc": "î", "iuml": "ï",
+        "ocirc": "ô", "otilde": "õ", "oslash": "ø", "ucirc": "û", "Eacute": "É", "Auml": "Ä", "Ouml": "Ö", "Uuml": "Ü",
+        "Aring": "Å", "Oslash": "Ø", "iexcl": "¡", "iquest": "¿", "sect": "§", "sbquo": "‚", "bdquo": "„", "prime": "′",
+        "frac12": "½", "thinsp": " ", "ensp": " ", "emsp": " ", "rarr": "→", "larr": "←", "minus": "−",
         "shy": "", "zwnj": "", "laquo": "«", "raquo": "»",
     ]
 
@@ -42,35 +46,35 @@ enum HTMLText {
         guard s.contains("&") else { return s }
         var out = ""
         out.reserveCapacity(s.count)
-        var i = s.startIndex
-        while i < s.endIndex {
-            if s[i] == "&", let end = s[i...].prefix(12).firstIndex(of: ";") {
-                let name = String(s[s.index(after: i)..<end])
-                var value: String?
-                if name.hasPrefix("#") {
-                    let digits = name.dropFirst()
-                    let code = digits.lowercased().hasPrefix("x")
-                        ? UInt32(digits.dropFirst(), radix: 16) : UInt32(digits)
-                    value = code.flatMap(Unicode.Scalar.init).map { String(Character($0)) }
-                } else {
-                    value = named[name]
-                }
-                if let value {
-                    out += value
-                    i = s.index(after: end)
-                    continue
-                }
+        var rest = s[...]
+        while let start = rest.firstIndex(of: "&") {
+            out += rest[..<start]
+            rest = rest[start...]
+            if let end = rest.prefix(12).firstIndex(of: ";"), let value = character(rest[rest.index(after: start)..<end]) {
+                out += value
+                rest = rest[rest.index(after: end)...]
+            } else {
+                out += "&"
+                rest = rest.dropFirst()
             }
-            out.append(s[i])
-            i = s.index(after: i)
         }
-        return out
+        return out + rest
+    }
+
+    /// What the entity between "&" and ";" stands for.
+    static func character(_ entity: Substring) -> String? {
+        guard entity.hasPrefix("#") else { return named[String(entity)] }
+        let digits = entity.dropFirst()
+        guard let code = digits.lowercased().hasPrefix("x") ? UInt32(digits.dropFirst(), radix: 16) : UInt32(digits) else { return nil }
+        // Old Windows tools number their quotes and dashes this way, and browsers play along.
+        if (0x80...0x9F).contains(code), let old = String(bytes: [UInt8(code)], encoding: .windowsCP1252) { return old }
+        return Unicode.Scalar(code).map { String(Character($0)) }
     }
 
     static func attribute(_ name: String, in tag: String) -> String? {
         // "src" must not match inside "data-src".
         let pattern = #"(?is)(?<![\w-])"# + name + #"\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#
-        guard let regex = try? NSRegularExpression(pattern: pattern),
+        guard let regex = expression(pattern),
               let m = regex.firstMatch(in: tag, range: NSRange(tag.startIndex..., in: tag)) else { return nil }
         for group in 1...3 {
             if let r = Range(m.range(at: group), in: tag) { return decodeEntities(String(tag[r])) }
@@ -79,7 +83,7 @@ enum HTMLText {
     }
 
     static func tags(_ name: String, in html: String) -> [String] {
-        guard let regex = try? NSRegularExpression(pattern: "(?is)<" + name + #"\b[^>]*>"#) else { return [] }
+        guard let regex = expression("(?is)<" + name + #"\b[^>]*>"#) else { return [] }
         return regex.matches(in: html, range: NSRange(html.startIndex..., in: html))
             .compactMap { Range($0.range, in: html).map { String(html[$0]) } }
     }
@@ -106,6 +110,17 @@ enum HTMLText {
     }
 
     static func replace(_ s: String, _ pattern: String, _ with: String) -> String {
-        s.replacingOccurrences(of: pattern, with: with, options: .regularExpression)
+        guard let regex = expression(pattern) else { return s }
+        return regex.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: with)
     }
+
+    /// Patterns run for every story of every feed, so each is compiled once.
+    private static func expression(_ pattern: String) -> NSRegularExpression? {
+        if let known = compiled.object(forKey: pattern as NSString) { return known }
+        guard let new = try? NSRegularExpression(pattern: pattern) else { return nil }
+        compiled.setObject(new, forKey: pattern as NSString)
+        return new
+    }
+    /// Safe to use from any thread.
+    nonisolated(unsafe) private static let compiled = NSCache<NSString, NSRegularExpression>()
 }

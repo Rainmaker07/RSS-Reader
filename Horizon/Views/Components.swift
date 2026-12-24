@@ -44,22 +44,26 @@ struct StoryImage: View {
     @State private var shown: URL?
 
     var body: some View {
+        // Pictures seen before appear with the row, without a grey flash.
+        let picture = shown == url ? image : ImageStore.shared.ready(url, pixels: pixels)
         Color(.secondarySystemFill)
             .overlay {
-                if let image {
-                    Image(uiImage: image).resizable().scaledToFill().transition(.opacity)
+                if let picture {
+                    Image(uiImage: picture).resizable().scaledToFill().transition(.opacity)
                 }
             }
             .clipped()
             .task(id: url) {
                 // Coming back to a list runs this again; the picture is already here.
                 guard shown != url else { return }
-                image = nil
+                let isReady = ImageStore.shared.ready(url, pixels: pixels) != nil
                 let loaded = await ImageStore.shared.image(for: url, pixels: pixels)
                 // The row may have moved on to another story while this was loading.
-                guard !Task.isCancelled else { return }
-                withAnimation(.easeOut(duration: 0.2)) { image = loaded }
-                shown = loaded == nil ? nil : url
+                guard !Task.isCancelled, let loaded else { return }
+                withAnimation(isReady ? nil : .easeOut(duration: 0.2)) {
+                    image = loaded
+                    shown = url
+                }
             }
             .accessibilityHidden(true)
     }
@@ -127,7 +131,7 @@ struct StoryRow: View {
                     .lineLimit(4)
             }
             if let url = article.imageURL {
-                StoryImage(url: url, pixels: 240)
+                StoryImage(url: url, pixels: 400)
                     .frame(width: 72, height: 72)
                     .clipShape(.rect(cornerRadius: 14, style: .continuous))
             }

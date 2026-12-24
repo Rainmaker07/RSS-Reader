@@ -159,7 +159,7 @@ struct FolderSection: View {
     @Query private var feeds: [Feed]
 
     var body: some View {
-        let names = Set(feeds.map(\.folder)).filter { !$0.isEmpty }.sorted()
+        let names = feeds.folderNames
         Section("Folder") {
             TextField("No folder", text: $folder).accessibilityLabel("Folder name")
             ForEach(names, id: \.self) { name in

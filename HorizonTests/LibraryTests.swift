@@ -148,6 +148,56 @@ struct LibraryTests {
         #expect(Article.storyKey(link: "https://example.com/a?p=1") != Article.storyKey(link: "https://example.com/a?p=2"))
     }
 
+    @Test func storiesSharingALinkInOneFeedStayApart() {
+        var one = item("one"), two = item("two"), three = item("three")
+        one.link = "https://example.com/live"
+        two.link = one.link
+        three.link = "https://example.com/"
+        let feed = library.subscribe(to: found([one, two, three]), folder: "")
+        #expect(articles.oncePerStory.count == 3)
+        library.markRead(articles.filter { $0.title == "one" })
+        #expect(articles.filter(\.isRead).map(\.title) == ["one"])
+        // A home page says nothing about which story it is.
+        var four = item("four")
+        four.link = three.link
+        library.merge(found([one, two, three, four]).feed, into: feed)
+        #expect(articles.oncePerStory.count == 4)
+    }
+
+    @Test func refreshingUnchangedStoriesWritesNothing() throws {
+        var story = item("a")
+        story.link = "https://example.com/a"
+        story.image = "https://example.com/a.jpg"
+        let feed = library.subscribe(to: found([story, item("b")]), folder: "")
+        library.merge(found([story, item("b")]).feed, into: feed)
+        #expect(!container.mainContext.hasChanges)
+    }
+
+    /// Lists read only part of each story, from a real file as on a phone.
+    @Test func listsLoadTheRestOfAStoryWhenAsked() throws {
+        let file = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).store")
+        let stored = try ModelContainer(for: Feed.self, Article.self, configurations: ModelConfiguration(url: file))
+        Library(context: stored.mainContext).subscribe(to: found([item("a")]), folder: "")
+        let fresh = ModelContext(stored)
+        let list = try fresh.fetch(FetchDescriptor<Article>.list(#Predicate<Article> { !$0.isRead }))
+        let story = try #require(list.first)
+        #expect(story.title == "a" && story.words == 2)
+        story.isRead = true
+        try fresh.save()
+        #expect(story.html == "<p>Hello there</p>" && story.text == "Hello there")
+        let again = try ModelContext(stored).fetch(FetchDescriptor<Article>())
+        #expect(again.first?.html == "<p>Hello there</p>" && again.first?.isRead == true)
+    }
+
+    @Test func readerPageDropsAMenuButKeepsLists() {
+        let a = Article(uid: "1", feedURL: "f", published: .now)
+        let long = String(repeating: "word ", count: 20)
+        a.html = "<ol><li><a href='/s'>Science</a></li><li>Here</li></ol><ul><li><a href='/t'>Archive</a></li></ul><ul><li>Plain point</li></ul><p>\(long)</p><ul><li><a href='/k'>Kept link</a></li></ul>"
+        let page = ReaderPage.html(for: a, css: "")
+        #expect(!page.contains("Science") && !page.contains("Archive"))
+        #expect(page.contains("Plain point") && page.contains("Kept link"))
+    }
+
     @Test func refreshKeepsTheFullStoryUntilItIsReadAgain() throws {
         let feed = library.subscribe(to: found([item("a")]), folder: "")
         let a = try #require(article("a"))

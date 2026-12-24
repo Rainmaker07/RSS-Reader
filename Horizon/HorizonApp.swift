@@ -29,13 +29,13 @@ struct RootView: View {
     @Environment(Library.self) private var library
     @Environment(\.scenePhase) private var phase
     @State private var section = Section.today
-    /// Rebuilds Today when the date rolls over.
+    /// Moves Today on when the date rolls over, without closing an open story.
     @State private var day = Calendar.current.startOfDay(for: .now)
 
     var body: some View {
         TabView(selection: $section) {
             Tab("Today", systemImage: "doc.text.image", value: Section.today) {
-                TodayView(day: day, showFeeds: { section = .feeds }).id(day)
+                TodayView(day: day, showFeeds: { section = .feeds })
             }
             Tab("Feeds", systemImage: "dot.radiowaves.up.forward", value: Section.feeds) { FeedsView() }
             Tab("Saved", systemImage: "bookmark", value: Section.saved) { SavedView() }
@@ -47,6 +47,9 @@ struct RootView: View {
             guard phase == .active else { return }
             day = Calendar.current.startOfDay(for: .now)
             await library.refreshIfStale()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: DispatchQueue.main)) { _ in
+            day = Calendar.current.startOfDay(for: .now)
         }
         #if DEBUG
         .task { await Demo.prepare(library) { section = $0 } }

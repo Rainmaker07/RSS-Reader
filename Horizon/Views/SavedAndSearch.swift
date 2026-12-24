@@ -2,7 +2,7 @@ import SwiftData
 import SwiftUI
 
 struct SavedView: View {
-    @Query(filter: #Predicate<Article> { $0.isSaved }, sort: \Article.published, order: .reverse)
+    @Query(FetchDescriptor<Article>.list(#Predicate<Article> { $0.isSaved }))
     private var articles: [Article]
 
     var body: some View {
@@ -50,12 +50,10 @@ private struct SearchResults: View {
 
     init(query: String) {
         self.query = query
-        var descriptor = FetchDescriptor<Article>(
-            predicate: #Predicate {
-                $0.title.localizedStandardContains(query) || $0.text.localizedStandardContains(query)
-                    || $0.feedTitle.localizedStandardContains(query)
-            },
-            sortBy: [SortDescriptor(\.published, order: .reverse)])
+        var descriptor = FetchDescriptor<Article>.list(#Predicate<Article> {
+            $0.title.localizedStandardContains(query) || $0.text.localizedStandardContains(query)
+                || $0.feedTitle.localizedStandardContains(query)
+        })
         descriptor.fetchLimit = query.isEmpty ? 1 : 200
         _articles = Query(descriptor)
     }

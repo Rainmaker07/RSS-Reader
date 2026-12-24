@@ -10,7 +10,7 @@ enum StoryScope: Hashable {
 struct FeedsView: View {
     @Environment(Library.self) private var library
     @Query(sort: \Feed.title) private var feeds: [Feed]
-    @Query(filter: #Predicate<Article> { !$0.isRead }) private var unread: [Article]
+    @Query(FetchDescriptor<Article>.list(#Predicate<Article> { !$0.isRead })) private var unread: [Article]
     @State private var path = NavigationPath()
     @State private var isAdding = false
     @State private var showsSettings = false
@@ -44,7 +44,8 @@ struct FeedsView: View {
                     }
                     .listRowBackground(Color.clear)
                 }
-                ForEach(folders.keys.sorted { a, b in a.isEmpty ? false : b.isEmpty ? true : a < b }, id: \.self) { folder in
+                // Feeds without a folder come last.
+                ForEach(feeds.folderNames + (folders[""] == nil ? [] : [""]), id: \.self) { folder in
                     Section {
                         ForEach(folders[folder] ?? []) { row($0, counts[$0.url] ?? 0) }
                     } header: {
@@ -180,12 +181,12 @@ struct StoryListView: View {
         case .folder:
             filter = nil
         }
-        _articles = Query(filter: filter, sort: \Article.published, order: .reverse)
+        _articles = Query(FetchDescriptor<Article>.list(filter))
     }
 
     private var stories: [Article] {
         guard case .folder(let name) = scope else { return articles.oncePerStory }
-        let urls = Set(feeds.filter { $0.folder == name }.map(\.url))
+        let urls = feeds.addresses(inFolder: name)
         return articles.filter { urls.contains($0.feedURL) }.oncePerStory
     }
 

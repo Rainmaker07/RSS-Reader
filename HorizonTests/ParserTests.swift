@@ -86,6 +86,18 @@ struct ParserTests {
         #expect(HTMLText.wordCount("你好世界") == 3)
     }
 
+    @Test func mendsLooseAmpersands() throws {
+        let feed = try #require(parse("""
+        <rss><channel><title>Salt & light</title>
+        <item><title>One&nbsp;more</title><link>https://example.com/?a=1&b=2</link><guid>1</guid><description><![CDATA[<b>R&D</b>]]></description></item>
+        <item><title>Two &amp; three &#8217;</title><guid>2</guid></item></channel></rss>
+        """))
+        #expect(feed.title == "Salt & light")
+        #expect(feed.items.map(\.title) == ["One more", "Two & three ’"])
+        #expect(feed.items[0].link == "https://example.com/?a=1&b=2")
+        #expect(feed.items[0].text == "R&D")
+    }
+
     @Test func rejectsWebPages() {
         #expect(parse("<!doctype html><html><body><p>Hello</p></body></html>") == nil)
         #expect(parse("{\"hello\":1}") == nil)
@@ -100,6 +112,7 @@ struct ParserTests {
     @Test func entities() {
         #expect(HTMLText.decodeEntities("&#8217;&#x2019;&amp;lt; &unknown; AT&T") == "’’&lt; &unknown; AT&T")
         #expect(HTMLText.plain("<style>p{}</style><p>One</p><p>Two&nbsp;x</p>") == "One Two x")
+        #expect(HTMLText.decodeEntities("It&#146;s &") == "It’s &")
     }
 
     @Test func discoversLinks() {

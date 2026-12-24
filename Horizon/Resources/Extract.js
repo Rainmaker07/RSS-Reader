@@ -81,7 +81,6 @@ for (const e of story.querySelectorAll('p, div, section, footer, a, span, button
     break;
 }
 
-
 // A page often puts a summary, byline, date, pictures and the writer's life story
 // above the article. The feed shows where the article really begins.
 const wordList = text => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
@@ -91,7 +90,19 @@ const spaced = e => {
     copy.querySelectorAll(blockTags + ', br').forEach(b => b.after(' '));
     return ' ' + wordList(copy.textContent).join(' ') + ' ';
 };
+// Short lists of links above the first real paragraph are menus.
+const dropMenus = root => {
+    const opening = [...root.querySelectorAll('p, div')].find(e =>
+        !e.querySelector('p, div, ul, ol') && wordsIn(e.textContent) >= 15 && linkWords(e) * 2 < wordsIn(e.textContent));
+    if (!opening) return;
+    root.querySelectorAll('ul, ol').forEach(list => {
+        const isAbove = list.compareDocumentPosition(opening) & Node.DOCUMENT_POSITION_FOLLOWING;
+        if (isAbove && !list.contains(opening) && !list.querySelector('img') && list.querySelector('a')
+            && [...list.querySelectorAll('li')].every(i => wordsIn(i.textContent) <= 12)) list.remove();
+    });
+};
 const source = new DOMParser().parseFromString(feed, 'text/html').body;
+dropMenus(source);
 source.querySelectorAll('figure, table, script, style, figcaption, h1, button').forEach(e => e.remove());
 let lines = [...source.querySelectorAll(blockTags)].filter(e => !e.querySelector(blockTags));
 if (!lines.length && source.textContent.trim()) {
@@ -147,16 +158,7 @@ story.querySelectorAll('button, input, select, textarea, dialog').forEach(e => e
 // Notes meant only for screen readers on the original page.
 story.querySelectorAll('a span').forEach(e => { if (/^\s*\(?opens (in )?(a )?new (tab|window)\)?\s*$/i.test(e.textContent)) e.remove(); });
 
-// Short lists of links above the first real paragraph are menus.
-const opening = [...story.querySelectorAll('p, div')].find(e =>
-    !e.querySelector('p, div, ul, ol') && wordsIn(e.textContent) >= 15 && linkWords(e) * 2 < wordsIn(e.textContent));
-if (opening) {
-    story.querySelectorAll('ul, ol').forEach(list => {
-        const isAbove = list.compareDocumentPosition(opening) & Node.DOCUMENT_POSITION_FOLLOWING;
-        if (isAbove && !list.contains(opening) && !list.querySelector('img') && list.querySelector('a')
-            && [...list.querySelectorAll('li')].every(i => wordsIn(i.textContent) <= 12)) list.remove();
-    });
-}
+dropMenus(story);
 story.querySelectorAll('li').forEach(e => { if (!e.textContent.trim() && !e.querySelector('img, video')) e.remove(); });
 story.querySelectorAll('ul, ol').forEach(e => { if (!e.children.length) e.remove(); });
 
@@ -179,8 +181,7 @@ let added = null;
 for (const line of lines) {
     const text = line.textContent.replace(/\s+/g, ' ').trim();
     const list = wordList(text);
-    if (list.length < 3 || heading.startsWith(list.join(' ')) || commentLine.test(text)
-        || /^\d+ min(ute)?s? read$|^(continue reading|read (the )?(full|rest|more))\b|appeared first on/i.test(text)) continue;
+    if (list.length < 3 || heading.startsWith(list.join(' ')) || isNote(text)) continue;
     const run = runIn(list, whole);
     if (run) { previous = run; added = null; continue; }
     const copy = story.ownerDocument.importNode(line, true);
