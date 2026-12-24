@@ -107,12 +107,19 @@ final class PageLoader: NSObject, WKNavigationDelegate {
         defer { view.stopLoading() }
         do {
             let clock = ContinuousClock()
-            let deadline = clock.now + .seconds(15)
-            repeat {
+            let start = clock.now
+            while view.isLoading {
                 try await Task.sleep(for: .milliseconds(100))
+                guard let arrived else {
+                    // Nothing yet: a slow connection, or the web engine still starting up.
+                    if clock.now - start > .seconds(30) { return nil }
+                    continue
+                }
                 // Some pages never stop loading adverts. The story is there long before.
-                if let arrived, clock.now - arrived > .seconds(6), await isParsed() { break }
-            } while view.isLoading && clock.now < deadline
+                let waited = clock.now - arrived
+                if waited > .seconds(15) { break }
+                if waited > .seconds(6), await isParsed() { break }
+            }
             // Lets pages that build themselves with scripts finish.
             try await Task.sleep(for: .seconds(1))
 
