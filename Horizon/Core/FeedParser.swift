@@ -6,8 +6,6 @@ struct ParsedItem: Sendable {
     var author: String?
     var link: String?
     var html = ""
-    /// The words in `html`, worked out while still off the main thread.
-    var text: String?
     var image: String?
     var imageWidth = 0
     var published: Date?
@@ -35,9 +33,7 @@ enum FeedParser {
             var item = item
             item.link = item.link.flatMap { HTMLText.resolve($0, base: base) }
             item.title = HTMLText.plain(item.title)
-            let text = HTMLText.plain(item.html)
-            item.text = text
-            if item.title.isEmpty { item.title = String(text.prefix(90)) }
+            if item.title.isEmpty { item.title = String(HTMLText.plain(item.html).prefix(90)) }
             if item.id.isEmpty { item.id = item.link ?? item.title }
             guard !item.id.isEmpty, !item.title.isEmpty else { return nil }
             let itemBase = item.link.flatMap { URL(string: $0) } ?? base

@@ -95,7 +95,7 @@ struct ParserTests {
         #expect(feed.title == "Salt & light")
         #expect(feed.items.map(\.title) == ["One more", "Two & three ’"])
         #expect(feed.items[0].link == "https://example.com/?a=1&b=2")
-        #expect(feed.items[0].text == "R&D")
+        #expect(HTMLText.plain(feed.items[0].html) == "R&D")
     }
 
     @Test func rejectsWebPages() {

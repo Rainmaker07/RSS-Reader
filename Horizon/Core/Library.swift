@@ -281,7 +281,7 @@ final class Library {
             article.set(\.imageWidth, to: item.imageWidth)
             if article.html != item.html || article.text.isEmpty {
                 article.set(\.html, to: item.html)
-                let text = item.text ?? HTMLText.plain(item.html)
+                let text = HTMLText.plain(item.html)
                 if text != article.text {
                     article.text = text
                     article.words = HTMLText.wordCount(text)
