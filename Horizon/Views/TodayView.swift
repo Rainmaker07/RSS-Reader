@@ -49,7 +49,7 @@ struct TodayView: View {
                     list(stories).id(folder)
                 }
             }
-            .safeAreaBar(edge: .top) {
+            .topBar {
                 if !folders.isEmpty { folderBar(folders) }
             }
             .navigationTitle("Today")
@@ -169,6 +169,18 @@ struct TodayView: View {
             }
             Toggle("Unread only", systemImage: "circle.fill", isOn: $unreadOnly)
             Button("Mark all as read", systemImage: "checkmark") { library.markRead(inFolder) }
+        }
+    }
+}
+
+private extension View {
+    /// On iOS 26 a safe area bar fades out the large title above it.
+    @ViewBuilder
+    func topBar(@ViewBuilder _ bar: () -> some View) -> some View {
+        if #available(iOS 27, *) {
+            safeAreaBar(edge: .top, content: bar)
+        } else {
+            safeAreaInset(edge: .top, spacing: 0, content: bar)
         }
     }
 }
