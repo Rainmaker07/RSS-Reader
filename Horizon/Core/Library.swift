@@ -33,16 +33,21 @@ final class Library {
         return feed
     }
 
-    /// Adds exactly the feed at this address. Looking around the site for another one,
-    /// as `discover` does, could quietly follow the wrong thing.
+    /// Adds exactly the feed at this address. Looking around for another one, as
+    /// `discover` does, could follow the wrong thing on sites that have many.
     func subscribe(to choice: StarterFeed) async throws {
-        guard let url = URL(string: choice.url) else { throw FeedError.badAddress }
-        guard case .fresh(let parsed, _, _) = try await FeedClient.refresh(url, etag: nil, lastModified: nil),
-              !parsed.items.isEmpty else { throw FeedError.noFeed }
-        var found = parsed
+        guard !feeds.contains(where: { choice.matches($0.url) }) else { return }
+        var found: FoundFeed
+        do {
+            found = try await FeedClient.exact(choice.url)
+        } catch {
+            guard let site = choice.site, !(error is URLError) else { throw error }
+            found = try await FeedClient.discover(site)
+        }
+        guard !feeds.contains(where: { choice.matches($0.url) }) else { return }
         // Under its own name, so team and league tell apart in lists.
-        found.title = choice.title
-        subscribe(to: FoundFeed(url: url, feed: found), folder: choice.folder)
+        found.feed.title = choice.title
+        subscribe(to: found, folder: choice.folder)
     }
 
     /// Returns how many feeds were new.

@@ -57,18 +57,14 @@ struct AddFeedView: View {
                     }
                     if !isKnown { FolderSection(folder: $folder) }
                 } else if address.isEmpty {
-                    Section("Science") {
-                        ForEach(StarterFeed.science) { QuickAddRow(choice: $0) }
-                    }
-                    Section("The Athletic") {
-                        ForEach(StarterFeed.athletic) { QuickAddRow(choice: $0) }
-                    }
-                    Section {
-                        ForEach(StarterFeed.atlantic) { QuickAddRow(choice: $0) }
-                    } header: {
-                        Text("The Atlantic")
-                    } footer: {
-                        Text("A story in more than one of these shows once. Full articles need your subscription: open one, tap the globe and sign in.")
+                    ForEach(FeedGroup.all) { group in
+                        Section {
+                            ForEach(group.feeds) { QuickAddRow(choice: $0) }
+                        } header: {
+                            Text(group.title)
+                        } footer: {
+                            if let note = group.note { Text(note) }
+                        }
                     }
                 }
             }
@@ -129,7 +125,7 @@ private struct QuickAddRow: View {
     @State private var message: String?
 
     var body: some View {
-        let isAdded = feeds.contains { $0.url == choice.url }
+        let isAdded = feeds.contains { choice.matches($0.url) }
         Button {
             isAdding = true
             message = nil
@@ -142,7 +138,11 @@ private struct QuickAddRow: View {
                 FeedMark(title: choice.title, url: choice.url)
                 VStack(alignment: .leading) {
                     Text(choice.title).foregroundStyle(Color.primary)
-                    if let message { Text(message).font(.caption).foregroundStyle(.red) }
+                    if let message {
+                        Text(message).font(.caption).foregroundStyle(.red)
+                    } else if !choice.about.isEmpty {
+                        Text(choice.about).font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 Spacer()
                 if isAdding {

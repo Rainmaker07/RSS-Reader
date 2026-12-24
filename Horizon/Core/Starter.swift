@@ -6,6 +6,9 @@ struct StarterFeed: Identifiable {
     var about: String
     var url: String
     var folder: String
+    /// Set for sites with a single feed, which can then be found again if its address
+    /// changes, and recognised when it was added by hand.
+    var site: String?
     var id: String { url }
 
     static let all: [StarterFeed] = [
@@ -21,21 +24,66 @@ struct StarterFeed: Identifiable {
 }
 
 /// One-tap feeds in the Add sheet.
+struct FeedGroup: Identifiable {
+    var title: String
+    var feeds: [StarterFeed]
+    var note: String?
+    var id: String { title }
+
+    init(_ title: String, note: String? = nil, _ feeds: [StarterFeed]) {
+        self.title = title
+        self.feeds = feeds
+        self.note = note
+    }
+
+    static let all: [FeedGroup] = [
+        FeedGroup("The Athletic", [
+            .init(title: "MLB", about: "", url: "https://www.nytimes.com/athletic/rss/mlb/", folder: "Sports"),
+            .init(title: "Dodgers", about: "", url: "https://www.nytimes.com/athletic/rss/mlb/dodgers/", folder: "Sports"),
+            .init(title: "Orlando Magic", about: "", url: "https://www.nytimes.com/athletic/rss/nba/magic/", folder: "Sports"),
+        ]),
+        FeedGroup("The Atlantic", note: "A story in more than one feed shows once. For full articles from The Athletic and The Atlantic, open one, tap the globe and sign in.", [
+            .init(title: "The Atlantic", about: "Everything", url: "https://www.theatlantic.com/feed/all/", folder: "News"),
+            .init(title: "Atlantic Politics", about: "", url: "https://www.theatlantic.com/feed/channel/politics/", folder: "News"),
+            .init(title: "Atlantic Ideas", about: "", url: "https://www.theatlantic.com/feed/channel/ideas/", folder: "News"),
+            .init(title: "Atlantic Technology", about: "", url: "https://www.theatlantic.com/feed/channel/technology/", folder: "News"),
+        ]),
+        FeedGroup("Fantasy and sci-fi books", [
+            .init(title: "Reactor", about: "Reviews, essays and short fiction", url: "https://reactormag.com/feed/", folder: "Books", site: "reactormag.com"),
+            .init(title: "Locus", about: "Book news, reviews and awards", url: "https://locusmag.com/feed/", folder: "Books", site: "locusmag.com"),
+            .init(title: "Strange Horizons", about: "Short fiction and criticism", url: "https://strangehorizons.com/feed/", folder: "Books", site: "strangehorizons.com"),
+        ]),
+        FeedGroup("Science", [
+            .init(title: "Nautilus", about: "Long, literary science essays", url: "https://nautil.us/feed/", folder: "Science", site: "nautil.us"),
+            .init(title: "Knowable Magazine", about: "Clear, in-depth explainers", url: "https://knowablemagazine.org/rss", folder: "Science", site: "knowablemagazine.org"),
+        ]),
+        FeedGroup("Space", [
+            .init(title: "Space.com", about: "Space and astronomy news", url: "https://www.space.com/feeds/news", folder: "Space", site: "space.com"),
+            .init(title: "Universe Today", about: "Daily astronomy news", url: "https://www.universetoday.com/feed", folder: "Space", site: "universetoday.com"),
+            .init(title: "The Planetary Society", about: "Exploring other worlds", url: "https://www.planetary.org/rss/articles", folder: "Space", site: "planetary.org"),
+            .init(title: "Centauri Dreams", about: "Interstellar travel and deep space", url: "https://www.centauri-dreams.org/feed/", folder: "Space", site: "centauri-dreams.org"),
+        ]),
+        FeedGroup("Good writing", [
+            .init(title: "Aeon", about: "Essays on ideas and culture", url: "https://aeon.co/feed.rss", folder: "Essays", site: "aeon.co"),
+            .init(title: "Longreads", about: "Hand-picked long stories", url: "https://longreads.com/feed/", folder: "Essays", site: "longreads.com"),
+            .init(title: "The Marginalian", about: "Books, art and meaning", url: "https://www.themarginalian.org/feed/", folder: "Essays", site: "themarginalian.org"),
+        ]),
+        FeedGroup("History", [
+            .init(title: "A Collection of Unmitigated Pedantry", about: "A historian on war, Rome and fantasy", url: "https://acoup.blog/feed/", folder: "History", site: "acoup.blog"),
+            .init(title: "JSTOR Daily", about: "Stories from academic research", url: "https://daily.jstor.org/feed/", folder: "History", site: "daily.jstor.org"),
+        ]),
+        FeedGroup("Archaeology", [
+            .init(title: "Archaeology Magazine", about: "News on finds and digs", url: "https://archaeology.org/feed/", folder: "Archaeology", site: "archaeology.org"),
+            .init(title: "Sapiens", about: "Anthropology and archaeology", url: "https://www.sapiens.org/feed/", folder: "Archaeology", site: "sapiens.org"),
+        ]),
+    ]
+}
+
 extension StarterFeed {
-    static let science: [StarterFeed] = [
-        .init(title: "Space.com", about: "Space and astronomy", url: "https://www.space.com/feeds/news", folder: "Science"),
-    ]
-
-    static let athletic: [StarterFeed] = [
-        .init(title: "MLB", about: "The Athletic", url: "https://www.nytimes.com/athletic/rss/mlb/", folder: "Sports"),
-        .init(title: "Dodgers", about: "The Athletic", url: "https://www.nytimes.com/athletic/rss/mlb/dodgers/", folder: "Sports"),
-        .init(title: "Orlando Magic", about: "The Athletic", url: "https://www.nytimes.com/athletic/rss/nba/magic/", folder: "Sports"),
-    ]
-
-    static let atlantic: [StarterFeed] = [
-        .init(title: "The Atlantic", about: "Everything", url: "https://www.theatlantic.com/feed/all/", folder: "News"),
-        .init(title: "Atlantic Politics", about: "The Atlantic", url: "https://www.theatlantic.com/feed/channel/politics/", folder: "News"),
-        .init(title: "Atlantic Ideas", about: "The Atlantic", url: "https://www.theatlantic.com/feed/channel/ideas/", folder: "News"),
-        .init(title: "Atlantic Technology", about: "The Atlantic", url: "https://www.theatlantic.com/feed/channel/technology/", folder: "News"),
-    ]
+    /// Whether this address is the feed, however it was added.
+    func matches(_ address: String) -> Bool {
+        if address == url { return true }
+        guard let site, let host = URL(string: address)?.host()?.lowercased() else { return false }
+        return host == site || host.hasSuffix("." + site)
+    }
 }

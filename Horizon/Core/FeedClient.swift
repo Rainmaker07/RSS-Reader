@@ -51,6 +51,14 @@ enum FeedClient {
                       lastModified: response.value(forHTTPHeaderField: "Last-Modified"))
     }
 
+    /// The feed at this address and no other.
+    static func exact(_ address: String) async throws -> FoundFeed {
+        guard let url = URL(string: address) else { throw FeedError.badAddress }
+        guard case .fresh(let feed, _, _) = try await refresh(url, etag: nil, lastModified: nil),
+              !feed.items.isEmpty else { throw FeedError.noFeed }
+        return FoundFeed(url: url, feed: feed)
+    }
+
     /// Accepts a feed address or any page on a site.
     static func discover(_ input: String) async throws -> FoundFeed {
         guard let url = normalize(input) else { throw FeedError.badAddress }

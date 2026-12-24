@@ -234,6 +234,21 @@ struct LibraryTests {
         #expect(articles.count == 1 && articles[0].isRead)
     }
 
+    @Test func choicesAreValidAndRecogniseFeedsAddedByHand() throws {
+        let choices = FeedGroup.all.flatMap(\.feeds)
+        #expect(Set(choices.map(\.url)).count == choices.count)
+        for choice in choices {
+            #expect(FeedClient.normalize(choice.url)?.absoluteString == choice.url)
+            #expect(choice.site == nil || choice.matches(choice.url + "?x=1"))
+        }
+        let reactor = try #require(choices.first { $0.title == "Reactor" })
+        #expect(reactor.matches("https://www.reactormag.com/feed"))
+        #expect(!reactor.matches("https://notreactormag.com/feed"))
+        // Team and league share a site, so only the exact address counts.
+        let mlb = try #require(choices.first { $0.title == "MLB" })
+        #expect(!mlb.matches("https://www.nytimes.com/athletic/rss/mlb/dodgers/"))
+    }
+
     @Test func importSkipsDuplicates() {
         let entry = OPML.Entry(title: "A", url: "https://a.example/feed", siteURL: nil, folder: "X")
         #expect(library.importFeeds([entry, entry]) == 1)
