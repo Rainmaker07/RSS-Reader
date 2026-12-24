@@ -173,22 +173,6 @@ struct LibraryTests {
         #expect(!container.mainContext.hasChanges)
     }
 
-    /// Lists read only part of each story, from a real file as on a phone.
-    @Test func listsLoadTheRestOfAStoryWhenAsked() throws {
-        let file = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).store")
-        let stored = try ModelContainer(for: Feed.self, Article.self, configurations: ModelConfiguration(url: file))
-        Library(context: stored.mainContext).subscribe(to: found([item("a")]), folder: "")
-        let fresh = ModelContext(stored)
-        let list = try fresh.fetch(FetchDescriptor<Article>.list(#Predicate<Article> { !$0.isRead }))
-        let story = try #require(list.first)
-        #expect(story.title == "a" && story.words == 2)
-        story.isRead = true
-        try fresh.save()
-        #expect(story.html == "<p>Hello there</p>" && story.text == "Hello there")
-        let again = try ModelContext(stored).fetch(FetchDescriptor<Article>())
-        #expect(again.first?.html == "<p>Hello there</p>" && again.first?.isRead == true)
-    }
-
     @Test func readerPageDropsAMenuButKeepsLists() {
         let a = Article(uid: "1", feedURL: "f", published: .now)
         let long = String(repeating: "word ", count: 20)

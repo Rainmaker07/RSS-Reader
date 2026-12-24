@@ -107,13 +107,10 @@ final class Article {
 }
 
 extension FetchDescriptor where T == Article {
-    /// Newest first, with only what a list shows. The text of each story, by far the
-    /// largest part, is read when it is needed.
+    /// Newest first. Asking for only some properties (`propertiesToFetch`) made
+    /// launches slower, not faster, when timed on iOS 26.
     static func list(_ filter: Predicate<Article>? = nil) -> Self {
-        var descriptor = Self(predicate: filter, sortBy: [SortDescriptor(\.published, order: .reverse)])
-        descriptor.propertiesToFetch = [\.uid, \.title, \.link, \.image, \.imageWidth, \.published, \.words, \.fullWords,
-                                        \.story, \.isRead, \.isSaved, \.feedURL, \.feedTitle]
-        return descriptor
+        Self(predicate: filter, sortBy: [SortDescriptor(\.published, order: .reverse)])
     }
 }
 
