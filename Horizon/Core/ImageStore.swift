@@ -42,7 +42,8 @@ actor ImageStore {
             guard let (data, _) = try? await FeedClient.session.data(for: request), data.count < 30_000_000,
                   let image = Self.shrink(data, to: pixels) else { return nil }
             // JPEG would turn see-through parts black.
-            let isOpaque = [.none, .noneSkipFirst, .noneSkipLast].contains(image.cgImage?.alphaInfo)
+            let opaque: [CGImageAlphaInfo] = [.none, .noneSkipFirst, .noneSkipLast]
+            let isOpaque = image.cgImage.map { opaque.contains($0.alphaInfo) } ?? true
             try? (isOpaque ? image.jpegData(compressionQuality: 0.85) : image.pngData())?.write(to: file)
             return image
         }
