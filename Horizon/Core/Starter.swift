@@ -22,6 +22,10 @@ struct StarterFeed: Identifiable {
 
 /// One-tap feeds in the Add sheet.
 extension StarterFeed {
+    static let science: [StarterFeed] = [
+        .init(title: "Space.com", about: "Space and astronomy", url: "https://www.space.com/feeds/news", folder: "Science"),
+    ]
+
     static let athletic: [StarterFeed] = [
         .init(title: "MLB", about: "The Athletic", url: "https://www.nytimes.com/athletic/rss/mlb/", folder: "Sports"),
         .init(title: "Dodgers", about: "The Athletic", url: "https://www.nytimes.com/athletic/rss/mlb/dodgers/", folder: "Sports"),

@@ -57,6 +57,9 @@ struct AddFeedView: View {
                     }
                     if !isKnown { FolderSection(folder: $folder) }
                 } else if address.isEmpty {
+                    Section("Science") {
+                        ForEach(StarterFeed.science) { QuickAddRow(choice: $0) }
+                    }
                     Section("The Athletic") {
                         ForEach(StarterFeed.athletic) { QuickAddRow(choice: $0) }
                     }
