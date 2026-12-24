@@ -27,4 +27,11 @@ extension StarterFeed {
         .init(title: "Dodgers", about: "The Athletic", url: "https://www.nytimes.com/athletic/rss/mlb/dodgers/", folder: "Sports"),
         .init(title: "Orlando Magic", about: "The Athletic", url: "https://www.nytimes.com/athletic/rss/nba/magic/", folder: "Sports"),
     ]
+
+    static let atlantic: [StarterFeed] = [
+        .init(title: "The Atlantic", about: "Everything", url: "https://www.theatlantic.com/feed/all/", folder: "News"),
+        .init(title: "Atlantic Politics", about: "The Atlantic", url: "https://www.theatlantic.com/feed/channel/politics/", folder: "News"),
+        .init(title: "Atlantic Ideas", about: "The Atlantic", url: "https://www.theatlantic.com/feed/channel/ideas/", folder: "News"),
+        .init(title: "Atlantic Technology", about: "The Atlantic", url: "https://www.theatlantic.com/feed/channel/technology/", folder: "News"),
+    ]
 }

@@ -57,10 +57,13 @@ struct AddFeedView: View {
                     }
                     if !isKnown { FolderSection(folder: $folder) }
                 } else if address.isEmpty {
-                    Section {
+                    Section("The Athletic") {
                         ForEach(StarterFeed.athletic) { QuickAddRow(choice: $0) }
+                    }
+                    Section {
+                        ForEach(StarterFeed.atlantic) { QuickAddRow(choice: $0) }
                     } header: {
-                        Text("The Athletic")
+                        Text("The Atlantic")
                     } footer: {
                         Text("A story in more than one of these shows once. Full articles need your subscription: open one, tap the globe and sign in.")
                     }
