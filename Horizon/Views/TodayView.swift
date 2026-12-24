@@ -10,6 +10,8 @@ struct TodayView: View {
     @Query private var feeds: [Feed]
     @AppStorage("todayStyle") private var style = TodayStyle.pictures
     @AppStorage("todayUnreadOnly") private var unreadOnly = false
+    /// The folder Today is narrowed to. Empty for all of them.
+    @AppStorage("todayFolder") private var chosenFolder = ""
     @State private var path = NavigationPath()
 
     init(day: Date, showFeeds: @escaping () -> Void) {
@@ -20,8 +22,21 @@ struct TodayView: View {
         _articles = Query(filter: #Predicate<Article> { $0.published >= start }, sort: \Article.published, order: .reverse)
     }
 
+    private var folders: [String] {
+        Set(feeds.map(\.folder)).subtracting([""]).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    /// The choice, unless that folder has gone.
+    private var folder: String { folders.contains(chosenFolder) ? chosenFolder : "" }
+
+    private var inFolder: [Article] {
+        guard !folder.isEmpty else { return articles }
+        let urls = Set(feeds.filter { $0.folder == folder }.map(\.url))
+        return articles.filter { urls.contains($0.feedURL) }
+    }
+
     private var visible: [Article] {
-        let stories = articles.oncePerStory
+        let stories = inFolder.oncePerStory
         return unreadOnly ? stories.filter { !$0.isRead } : stories
     }
 
@@ -33,8 +48,11 @@ struct TodayView: View {
                 } else if visible.isEmpty {
                     empty
                 } else {
-                    list(visible)
+                    list(visible).id(folder)
                 }
+            }
+            .safeAreaBar(edge: .top) {
+                if !folders.isEmpty { folderBar }
             }
             .navigationTitle("Today")
             .navigationSubtitle(Text(day, format: .dateTime.weekday(.wide).day().month(.wide)))
@@ -105,10 +123,36 @@ struct TodayView: View {
         }
     }
 
+    private var folderBar: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                folderButton("All", "")
+                ForEach(folders, id: \.self) { folderButton($0, $0) }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 6)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    @ViewBuilder
+    private func folderButton(_ title: String, _ value: String) -> some View {
+        let button = Button { chosenFolder = value } label: {
+            Text(title).font(.subheadline.weight(.semibold))
+                .foregroundStyle(folder == value ? Color(.systemBackground) : Color.primary)
+        }
+        if folder == value {
+            button.buttonStyle(.glassProminent).accessibilityAddTraits(.isSelected)
+        } else {
+            button.buttonStyle(.glass)
+        }
+    }
+
     private var empty: some View {
         ScrollView {
             ContentUnavailableView {
-                Label(library.isRefreshing ? "Checking your feeds" : "You’re all caught up", systemImage: "sun.horizon")
+                Label(library.isRefreshing ? "Checking your feeds" : folder.isEmpty ? "You’re all caught up" : "Nothing new in \(folder)",
+                      systemImage: "sun.horizon")
             } description: {
                 Text(library.isRefreshing ? "New stories will appear here." : "Older stories are waiting in Feeds.")
             } actions: {
@@ -126,7 +170,7 @@ struct TodayView: View {
                 Label("Compact", systemImage: "list.bullet").tag(TodayStyle.compact)
             }
             Toggle("Unread only", systemImage: "circle.fill", isOn: $unreadOnly)
-            Button("Mark all as read", systemImage: "checkmark") { library.markRead(articles) }
+            Button("Mark all as read", systemImage: "checkmark") { library.markRead(inFolder) }
         }
     }
 }

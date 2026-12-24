@@ -17,6 +17,14 @@ final class LaunchTests: XCTestCase {
             stay(app, seconds: 20, "on relaunch \(round)")
         }
 
+        // Today narrowed to one folder, then back.
+        for folder in ["Science", "All"] {
+            let button = app.buttons[folder].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 10), "No \(folder) button on Today")
+            button.tap()
+            stay(app, seconds: 4, "showing \(folder)")
+        }
+
         // Opening a story loads the publisher's page behind the reader.
         app.collectionViews.cells.element(boundBy: 0).tap()
         XCTAssertTrue(app.buttons["Open page or sign in"].waitForExistence(timeout: 10), "The story didn't open")
