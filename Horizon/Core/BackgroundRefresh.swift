@@ -20,7 +20,7 @@ enum BackgroundRefresh {
         library.news = []
     }
 
-    private static func notify(_ news: FeedWriter.News) async {
+    private static func notify(_ news: Library.News) async {
         let content = UNMutableNotificationContent()
         content.title = news.feedTitle
         content.body = news.titles.count == 1 ? news.titles[0]

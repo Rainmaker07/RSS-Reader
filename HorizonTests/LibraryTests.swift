@@ -262,39 +262,38 @@ struct LibraryTests {
         feed.notifies = true
         library.save()
         let a = try #require(article("a"))
-        let writer = await FeedWriter.make(container)
-        await writer.prepare(muted: ["football"])
+        let planner = await FeedPlanner.make(container)
         let fresh = found([item("a", title: "Better title"), item("c"), item("d", title: "Football tonight")]).feed
-        await writer.store(.fresh(fresh, etag: "1", lastModified: nil), for: feed.url)
-        // The reader opens a story before the refresh has been saved.
+        let plan = try #require(await planner.plan(fresh, for: feed.url, mute: Mute(["football"])))
+        // The reader opens a story before the refresh has been stored.
         library.markRead([a])
         library.toggleSaved(a)
-        let summary = await writer.finish()
-        #expect(summary.isSaved)
-        #expect(summary.news == [.init(feedTitle: "Example", titles: ["c"], firstUID: feed.url + "|c")])
-        try await Task.sleep(for: .milliseconds(300))
+        library.store([(feed.url, .fresh(fresh, etag: "1", lastModified: nil), plan)])
+        #expect(library.news == [.init(feedTitle: "Example", titles: ["c"], firstUID: feed.url + "|c")])
         #expect(articles.count == 4)
         #expect(a.title == "Better title" && a.isRead && a.isSaved)
-        #expect(library.feed(at: feed.url)?.etag == "1")
+        #expect(feed.etag == "1" && article("c")?.feed === feed)
         #expect(article("Football tonight")?.isMuted == true && article("c")?.isMuted == false)
-        #expect(article("c")?.feed === feed)
 
         let counts = LibraryCounts.make(in: container)
         #expect(counts.unread == 2 && counts.perFeed[feed.url] == 2 && counts.slowFeeds == [feed.url])
-        await writer.applyMute([])
+        await library.updateMuted()
+        #expect(article("Football tonight")?.isMuted == false)
         #expect(LibraryCounts.make(in: container).unread == 3)
+        // Nothing new means nothing to store.
+        let again = try #require(await FeedPlanner.make(container).plan(fresh, for: feed.url, mute: Mute([])))
+        #expect(again.stories.isEmpty)
     }
 
-    @Test func aFailedFeedKeepsItsStories() async throws {
+    @Test func aFeedRemovedWhileRefreshingStaysAway() async throws {
         let feed = library.subscribe(to: found([item("a")]), folder: "")
-        let writer = await FeedWriter.make(container)
-        await writer.prepare(muted: [])
-        await writer.store(.failed("Broken"), for: feed.url)
-        await writer.store(.unchanged, for: "https://gone.example/feed")
-        let summary = await writer.finish()
-        #expect(summary.isSaved)
-        try await Task.sleep(for: .milliseconds(300))
+        let url = feed.url, fresh = found([item("a", title: "Changed"), item("b")]).feed
+        library.store([(url, .failed("Broken"), nil)])
         #expect(feed.lastError == "Broken" && articles.count == 1)
+        let plan = try #require(await FeedPlanner.make(container).plan(fresh, for: url, mute: Mute([])))
+        library.unsubscribe(feed)
+        library.store([(url, .fresh(fresh, etag: nil, lastModified: nil), plan)])
+        #expect(articles.isEmpty && library.feeds.isEmpty)
     }
 
     // MARK: Tidying

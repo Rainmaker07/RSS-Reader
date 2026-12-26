@@ -14,6 +14,13 @@ final class Library {
         var undo: (() -> Void)?
     }
 
+    /// New stories of a feed the reader wants to hear about.
+    struct News: Equatable {
+        var feedTitle: String
+        var titles: [String]
+        var firstUID: String
+    }
+
     var isRefreshing = false
     private(set) var counts = LibraryCounts()
     var notice: Notice?
@@ -25,7 +32,7 @@ final class Library {
     @ObservationIgnored var openStory: String?
     @ObservationIgnored var lastRefresh: Date?
     @ObservationIgnored var refreshing: Task<Void, Never>?
-    @ObservationIgnored var news: [FeedWriter.News] = []
+    @ObservationIgnored var news: [News] = []
     @ObservationIgnored private var counting: Task<Void, Never>?
     /// Stories whose page had nothing more than the feed, this launch.
     @ObservationIgnored var nothingMore: Set<String> = []
@@ -173,13 +180,6 @@ final class Library {
         return articles + others
     }
 
-    /// Adds new stories and updates changed ones without touching read or saved state.
-    func merge(_ parsed: ParsedFeed, into feed: Feed, now: Date = .now) {
-        let outcome = FeedMerge(context: context, mute: Mute(Mute.saved), now: now).merge(parsed, into: feed)
-        nothingMore.subtract(outcome.changed)
-        tidy(outcome.expired)
-    }
-
     /// Removes stories whose time is up, and those left behind by removed feeds.
     func tidy(_ expired: [String]) {
         let filter = #Predicate<Article> { expired.contains($0.uid) || $0.feed == nil }
@@ -210,11 +210,18 @@ final class Library {
 
     func setMuted(_ words: [String]) {
         Mute.saved = words
-        let container = container
-        Task {
-            await FeedWriter.make(container).applyMute(words)
-            contentChanged()
+        save()
+        Task { await updateMuted() }
+    }
+
+    func updateMuted() async {
+        let changes = await FeedPlanner.make(container).changes(for: Mute(Mute.saved))
+        for (uids, isMuted) in [(changes.hide, true), (changes.show, false)] where !uids.isEmpty {
+            let filter = #Predicate<Article> { uids.contains($0.uid) }
+            for article in (try? context.fetch(FetchDescriptor<Article>(predicate: filter))) ?? [] { article.set(\.isMuted, to: isMuted) }
         }
+        save()
+        contentChanged()
     }
 
     // MARK: Counts
