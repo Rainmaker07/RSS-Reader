@@ -9,7 +9,7 @@ struct LibraryTests {
     let library: Library
 
     init() throws {
-        container = try ModelContainer(for: Feed.self, Article.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        container = try ModelContainer(for: Feed.self, Article.self, Highlight.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         library = Library(context: container.mainContext)
     }
 
@@ -253,6 +253,198 @@ struct LibraryTests {
         let entry = OPML.Entry(title: "A", url: "https://a.example/feed", siteURL: nil, folder: "X")
         #expect(library.importFeeds([entry, entry]) == 1)
         #expect(library.importFeeds([entry]) == 0)
+    }
+
+    // MARK: Refreshing in the background
+
+    @Test func backgroundRefreshKeepsWhatTheReaderDidMeanwhile() async throws {
+        let feed = library.subscribe(to: found([item("a"), item("b")]), folder: "")
+        feed.notifies = true
+        library.save()
+        let a = try #require(article("a"))
+        let writer = await FeedWriter.make(container)
+        await writer.prepare(muted: ["football"])
+        let fresh = found([item("a", title: "Better title"), item("c"), item("d", title: "Football tonight")]).feed
+        await writer.store(.fresh(fresh, etag: "1", lastModified: nil), for: feed.url)
+        // The reader opens a story before the refresh has been saved.
+        library.markRead([a])
+        library.toggleSaved(a)
+        let summary = await writer.finish()
+        #expect(summary.isSaved)
+        #expect(summary.news == [.init(feedTitle: "Example", titles: ["c"], firstUID: feed.url + "|c")])
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(articles.count == 4)
+        #expect(a.title == "Better title" && a.isRead && a.isSaved)
+        #expect(library.feed(at: feed.url)?.etag == "1")
+        #expect(article("Football tonight")?.isMuted == true && article("c")?.isMuted == false)
+        #expect(article("c")?.feed === feed)
+
+        let counts = LibraryCounts.make(in: container)
+        #expect(counts.unread == 2 && counts.perFeed[feed.url] == 2 && counts.slowFeeds == [feed.url])
+        await writer.applyMute([])
+        #expect(LibraryCounts.make(in: container).unread == 3)
+    }
+
+    @Test func aFailedFeedKeepsItsStories() async throws {
+        let feed = library.subscribe(to: found([item("a")]), folder: "")
+        let writer = await FeedWriter.make(container)
+        await writer.prepare(muted: [])
+        await writer.store(.failed("Broken"), for: feed.url)
+        await writer.store(.unchanged, for: "https://gone.example/feed")
+        let summary = await writer.finish()
+        #expect(summary.isSaved)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(feed.lastError == "Broken" && articles.count == 1)
+    }
+
+    // MARK: Tidying
+
+    @Test func unsavedStoriesOfARemovedFeedGoAway() throws {
+        let feed = library.subscribe(to: found([item("a"), item("b")]), folder: "")
+        let a = try #require(article("a"))
+        library.toggleSaved(a)
+        library.unsubscribe(feed)
+        library.tidy([])
+        #expect(articles.count == 1)
+        library.toggleSaved(a)
+        library.tidy([])
+        library.save()
+        #expect(articles.isEmpty)
+    }
+
+    @Test func oldUnreadStoriesGoOnceTheFeedDropsThem() throws {
+        let feed = library.subscribe(to: found([item("x")]), folder: "")
+        library.merge(found([item("x"), item("old", daysAgo: 100), item("newer", daysAgo: 70)]).feed, into: feed)
+        #expect(article("old")?.isRead == false)
+        library.merge(found([item("x")]).feed, into: feed)
+        library.save()
+        #expect(Set(articles.map(\.title)) == ["x", "newer"])
+    }
+
+    @Test func undatedStoriesOfANewFeedDontFillToday() throws {
+        let items = (0..<12).map { ParsedItem(id: "\($0)", title: "\($0)", html: "<p>Text</p>") }
+        let feed = library.subscribe(to: found(items), folder: "")
+        #expect(articles.allSatisfy { $0.published < .now.addingTimeInterval(-86_400) })
+        #expect(articles.filter { !$0.isRead }.count == 10)
+        let first = try #require(article("0")), second = try #require(article("1"))
+        #expect(first.published > second.published)
+        library.merge(found(items + [ParsedItem(id: "n", title: "n", html: "<p>Text</p>")]).feed, into: feed)
+        let new = try #require(article("n"))
+        #expect(new.published > .now.addingTimeInterval(-60))
+    }
+
+    @Test func markingAllAsReadCanBeUndone() throws {
+        library.subscribe(to: found([item("a"), item("b"), item("c")]), folder: "")
+        library.markRead([try #require(article("a"))])
+        library.markAllRead(articles)
+        #expect(articles.allSatisfy { $0.isRead })
+        #expect(library.notice?.text == "2 stories marked as read")
+        library.notice?.undo?()
+        #expect(Set(articles.filter { !$0.isRead }.map(\.title)) == ["b", "c"])
+    }
+
+    // MARK: Reading
+
+    @Test func highlightsKeepTheirStory() throws {
+        let feed = library.subscribe(to: found([item("a"), item("b")]), folder: "")
+        library.highlight(try #require(article("a")), quote: "Hello", occurrence: 0)
+        library.unsubscribe(feed)
+        library.tidy([])
+        #expect(articles.map(\.title) == ["a"])
+        let mark = try #require(try container.mainContext.fetch(FetchDescriptor<Highlight>()).first)
+        #expect(mark.asText.contains("Hello") && mark.articleTitle == "a")
+        library.remove(mark)
+        library.tidy([])
+        library.save()
+        #expect(articles.isEmpty)
+    }
+
+    @Test func readingTimeWaitsForTheWholeStory() throws {
+        library.subscribe(to: found([item("a")]), folder: "")
+        let a = try #require(article("a"))
+        #expect(a.minutes == nil)
+        library.apply(FullArticle(html: "<p>Everything</p>", words: 2300), to: a)
+        #expect(a.minutes == 10)
+        #expect(LibraryCounts.make(in: container).longReads == 1)
+    }
+
+    @Test func mutesWholeWordsOnly() {
+        let mute = Mute(["War", "São Paulo", " "])
+        #expect(mute.hides(title: "The war goes on", text: ""))
+        #expect(mute.hides(title: "News", text: "From sao paulo today"))
+        #expect(!mute.hides(title: "A warm award", text: ""))
+        #expect(!Mute([]).hides(title: "Anything", text: ""))
+    }
+
+    @Test func settlesOnlyOnceAnOpenPageStopsGrowing() {
+        var open = Settled(needed: 300)
+        let isDoneAtOnce = open.add(.init(words: 200, isPaid: false))
+        #expect(!isDoneAtOnce)
+        for _ in 0..<4 {
+            let isDone = open.add(.init(words: 500, isPaid: false))
+            #expect(!isDone)
+        }
+        let isDone = open.add(.init(words: 500, isPaid: false))
+        #expect(isDone)
+        var paid = Settled(needed: 300)
+        let results = (0..<10).map { _ in paid.add(.init(words: 500, isPaid: true)) }
+        #expect(!results.contains(true))
+    }
+
+    @Test func videosBecomePreviews() {
+        let a = Article(uid: "1", feedURL: "f", published: .now)
+        a.html = "<p>Look</p><iframe src=\"https://www.youtube.com/embed/abcdefghijk?rel=0\"></iframe>"
+        let page = ReaderPage.html(for: a, css: "")
+        #expect(page.contains("https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg"))
+        #expect(page.contains("href=\"https://www.youtube.com/watch?v=abcdefghijk\""))
+    }
+
+    // MARK: Today
+
+    @Test func todayShowsEveryStoryOnceAndHoldsBackBusyFeeds() {
+        let day = Calendar.current.startOfDay(for: .now)
+        func story(_ feed: String, _ n: Int, picture: Bool = false) -> Article {
+            let a = Article(uid: "\(feed)|\(n)", feedURL: feed, published: day.addingTimeInterval(Double(-n)))
+            a.image = picture ? "https://example.com/\(n).jpg" : nil
+            return a
+        }
+        let stories = (0..<20).map { story("bbc", $0, picture: $0 == 3) } + [story("nasa", 1), story("blog", 2)]
+        let older = (0..<4).map { story("aeon", 90_000 + $0) }
+        let folders = ["bbc": "News", "nasa": "Space"]
+        let page = TodayPage(stories: stories, older: older, day: day, folders: folders, hasPictures: true, isWhole: true)
+        #expect(page.lead?.uid == "bbc|3")
+        #expect(page.today.filter { $0.feedURL == "bbc" }.count == 2)
+        #expect(page.worthYourTime.count == 2)
+        #expect(page.shelves.map(\.folder) == ["News"] && page.shelves[0].stories.count == 8)
+        #expect(Set(page.uids).count == page.uids.count)
+
+        let compact = TodayPage(stories: stories, older: [], day: day, folders: folders, hasPictures: false, isWhole: true)
+        #expect(compact.lead == nil && compact.shelves.isEmpty)
+        #expect(compact.more.map(\.count) == [12])
+        let one = TodayPage(stories: stories, older: older, day: day, folders: folders, hasPictures: true, isWhole: false)
+        #expect(one.uids.count == stories.count && one.worthYourTime.isEmpty)
+    }
+
+    // MARK: Other apps
+
+    @Test func sharedFeedsArrive() {
+        SharedStore.remove(.inbox)
+        #expect(SharedFeed.add(SharedFeed(title: "A", url: "https://a.example/feed")))
+        #expect(SharedFeed.add(SharedFeed(title: "A", url: "https://a.example/feed")))
+        #expect(library.importSharedFeeds())
+        #expect(library.feeds.map(\.title) == ["A"])
+        #expect(!library.importSharedFeeds())
+    }
+
+    @Test func storyAddressesSurviveTheTrip() {
+        let uid = "https://example.com/feed?a=1&b=2|https://example.com/?p=3#x+y"
+        #expect(StoryAddress.uid(in: StoryAddress.url(uid: uid)) == uid)
+        #expect(StoryAddress.uid(in: URL(string: "https://example.com/story?uid=1")!) == nil)
+    }
+
+    @Test func findsTheSharpestIcon() {
+        let html = "<link rel='icon' href='/s.svg'><link rel='shortcut icon' href='/16.png'><link rel='icon' sizes='192x192' href='/192.png'><link rel='apple-touch-icon' href='/touch.png'><link rel='stylesheet' href='/a.css'>"
+        #expect(FeedIconLinks.links(in: html, base: URL(string: "https://example.com")!).map(\.path) == ["/192.png", "/touch.png", "/16.png"])
     }
 
     @Test func readerPageDropsASecondHeadline() {

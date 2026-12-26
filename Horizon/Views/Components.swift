@@ -10,36 +10,39 @@ struct ReaderRoute: Hashable {
     /// even after stories drop out of an unread list.
     var uids: [String]
     var index: Int
+
+    /// Every row carries the list, so hashing all of it would be slow.
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(index)
+        hasher.combine(uids.count)
+    }
 }
 
-/// Letter tile for a feed. Colours are derived from the address, so no favicon service is contacted.
+/// The site's own icon, or a coloured letter until there is one.
 struct FeedMark: View {
     var title: String
     var url: String
     var size: CGFloat = 30
 
-    private static let palette: [Color] = [
-        Color(red: 0.14, green: 0.29, blue: 0.40), Color(red: 0.24, green: 0.48, blue: 0.44),
-        Color(red: 0.70, green: 0.23, blue: 0.28), Color(red: 0.29, green: 0.31, blue: 0.61),
-        Color(red: 0.54, green: 0.35, blue: 0.00), Color(red: 0.12, green: 0.44, blue: 0.70),
-        Color(red: 0.36, green: 0.38, blue: 0.43), Color(red: 0.48, green: 0.25, blue: 0.50),
-    ]
-
     var body: some View {
-        let hash = url.unicodeScalars.reduce(UInt32(2_166_136_261)) { ($0 ^ $1.value) &* 16_777_619 }
-        let seed = (hash ^ (hash >> 15)) >> 4
-        Text(title.first.map { String($0).uppercased() } ?? "•")
-            .font(.system(size: size * 0.56, weight: .bold))
-            .foregroundStyle(.white)
-            .frame(width: size, height: size)
-            .background(Self.palette[Int(seed % UInt32(Self.palette.count))], in: .rect(cornerRadius: size * 0.28, style: .continuous))
-            .accessibilityHidden(true)
+        if let icon = FeedIcons.shared.image(for: url) {
+            let shape = RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+            Image(uiImage: icon).resizable().scaledToFill()
+                .frame(width: size, height: size)
+                .clipShape(shape)
+                .overlay { shape.strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5) }
+                .accessibilityHidden(true)
+        } else {
+            LetterMark(title: title, url: url, size: size)
+        }
     }
 }
 
 struct StoryImage: View {
     var url: URL
     var pixels: Int
+    /// Lets the row close up when there is no picture to show.
+    var onFail: () -> Void = {}
     @State private var image: UIImage?
     @State private var shown: URL?
 
@@ -59,7 +62,8 @@ struct StoryImage: View {
                 let isReady = ImageStore.shared.ready(url, pixels: pixels) != nil
                 let loaded = await ImageStore.shared.image(for: url, pixels: pixels)
                 // The row may have moved on to another story while this was loading.
-                guard !Task.isCancelled, let loaded else { return }
+                guard !Task.isCancelled else { return }
+                guard let loaded else { return onFail() }
                 withAnimation(isReady ? nil : .easeOut(duration: 0.2)) {
                     image = loaded
                     shown = url
@@ -81,8 +85,8 @@ struct SourceLine: View {
             Spacer(minLength: 8)
             if article.isSaved { Image(systemName: "bookmark.fill").imageScale(.small).accessibilityLabel("Saved") }
             Group {
-                if showsMinutes {
-                    Text("\(article.minutes) min read")
+                if showsMinutes, let minutes = article.minutes {
+                    Text("\(minutes) min read")
                 } else {
                     Text(article.published, format: .relative(presentation: .numeric, unitsStyle: .narrow))
                 }
@@ -99,15 +103,16 @@ struct SourceLine: View {
 
 struct LargeStory: View {
     var article: Article
+    @State private var isBroken = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let url = article.imageURL {
-                StoryImage(url: url, pixels: 1200)
+            if let url = article.imageURL, !isBroken {
+                StoryImage(url: url, pixels: 1200) { isBroken = true }
                     .aspectRatio(1.55, contentMode: .fit)
                     .clipShape(.rect(cornerRadius: 26, style: .continuous))
             }
-            SourceLine(article: article, showsMinutes: article.words > 150)
+            SourceLine(article: article, showsMinutes: true)
             Text(article.title)
                 .font(.system(.title2, design: .serif, weight: .semibold))
                 .foregroundStyle(article.isRead ? .secondary : .primary)
@@ -120,6 +125,7 @@ struct LargeStory: View {
 
 struct StoryRow: View {
     var article: Article
+    @State private var isBroken = false
 
     var body: some View {
         HStack(spacing: 14) {
@@ -130,8 +136,8 @@ struct StoryRow: View {
                     .foregroundStyle(article.isRead ? .secondary : .primary)
                     .lineLimit(4)
             }
-            if let url = article.imageURL {
-                StoryImage(url: url, pixels: 400)
+            if let url = article.imageURL, !isBroken {
+                StoryImage(url: url, pixels: 400) { isBroken = true }
                     .frame(width: 72, height: 72)
                     .clipShape(.rect(cornerRadius: 14, style: .continuous))
             }
@@ -160,9 +166,39 @@ struct CompactRow: View {
     }
 }
 
+/// A story in a row that scrolls sideways.
+struct StoryCard: View {
+    var article: Article
+    @State private var isBroken = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Group {
+                if let url = article.imageURL, !isBroken {
+                    StoryImage(url: url, pixels: 700) { isBroken = true }
+                } else {
+                    Color(.secondarySystemFill)
+                        .overlay { FeedMark(title: article.feedTitle, url: article.feedURL, size: 52) }
+                }
+            }
+            .frame(height: 132)
+            .clipShape(.rect(cornerRadius: 20, style: .continuous))
+            SourceLine(article: article, showsMinutes: true)
+            Text(article.title)
+                .font(.system(.headline, design: .serif))
+                .foregroundStyle(article.isRead ? .secondary : .primary)
+                .lineLimit(3)
+                .multilineTextAlignment(.leading)
+            Spacer(minLength: 0)
+        }
+        .frame(width: 216)
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// Link, swipe and long-press behaviour shared by every story list.
 struct StoryLink<Label: View>: View {
-    @Environment(Library.self) private var library
     var article: Article
     var route: ReaderRoute
     @ViewBuilder var label: Label
@@ -170,26 +206,67 @@ struct StoryLink<Label: View>: View {
     var body: some View {
         NavigationLink(value: route) { label }
             .navigationLinkIndicatorVisibility(.hidden)
-            .swipeActions(edge: .leading) { readButton.tint(.signal) }
-            .swipeActions(edge: .trailing) { saveButton.tint(.indigo) }
-            .contextMenu {
-                readButton
-                saveButton
-                if let url = article.linkURL { ShareLink(item: url) }
-            }
+            .swipeActions(edge: .leading) { ReadButton(article: article).tint(.signal) }
+            .swipeActions(edge: .trailing) { SaveButton(article: article).tint(.indigo) }
+            .storyMenu(article)
+    }
+}
+
+extension View {
+    func storyMenu(_ article: Article) -> some View {
+        contextMenu {
+            ReadButton(article: article)
+            SaveButton(article: article)
+            if let url = article.linkURL { ShareLink(item: url) }
+        }
     }
 
-    private var readButton: some View {
+    /// On iOS 26 a safe area bar fades out the large title above it.
+    @ViewBuilder
+    func topBar(@ViewBuilder _ bar: () -> some View) -> some View {
+        if #available(iOS 27, *) {
+            safeAreaBar(edge: .top, content: bar)
+        } else {
+            safeAreaInset(edge: .top, spacing: 0, content: bar)
+        }
+    }
+}
+
+struct ReadButton: View {
+    @Environment(Library.self) private var library
+    var article: Article
+
+    var body: some View {
         Button(article.isRead ? "Mark as unread" : "Mark as read",
                systemImage: article.isRead ? "circle.fill" : "checkmark") {
             library.markRead([article], !article.isRead)
         }
     }
+}
 
-    private var saveButton: some View {
+struct SaveButton: View {
+    @Environment(Library.self) private var library
+    var article: Article
+
+    var body: some View {
         Button(article.isSaved ? "Remove from Saved" : "Save",
-               systemImage: article.isSaved ? "bookmark.slash" : "bookmark") {
+               systemImage: article.isSaved ? "bookmark.fill" : "bookmark") {
             library.toggleSaved(article)
         }
+    }
+}
+
+/// The plain list used for feeds, saved stories and search.
+struct StoryList<Empty: View>: View {
+    var stories: [Article]
+    @ViewBuilder var empty: Empty
+
+    var body: some View {
+        let uids = stories.map(\.uid)
+        List(Array(stories.enumerated()), id: \.element.uid) { index, article in
+            StoryLink(article: article, route: .init(uids: uids, index: index)) { StoryRow(article: article) }
+        }
+        .listStyle(.plain)
+        .overlay { if stories.isEmpty { empty } }
     }
 }

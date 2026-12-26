@@ -29,6 +29,20 @@ final class LaunchTests: XCTestCase {
         app.collectionViews.cells.element(boundBy: 0).tap()
         XCTAssertTrue(app.buttons["Open page or sign in"].waitForExistence(timeout: 10), "The story didn't open")
         stay(app, seconds: 25, "while getting the full story")
+        // On to the next one with a swipe, and back with the button.
+        app.swipeLeft()
+        let previous = app.buttons["Previous story"]
+        XCTAssertTrue(previous.waitForExistence(timeout: 5), "No way back")
+        XCTAssertTrue(previous.isEnabled, "Swiping didn't move to the next story")
+        stay(app, seconds: 5, "on the next story")
+        previous.tap()
+        stay(app, seconds: 3, "back on the first story")
+        XCTAssertFalse(previous.isEnabled, "The button didn't go back")
+        // Reading down hides the buttons, and scrolling up brings them back.
+        app.swipeUp()
+        app.swipeUp()
+        app.swipeDown()
+        XCTAssertTrue(app.buttons["Text options"].waitForExistence(timeout: 5), "The buttons didn't come back")
         app.navigationBars.buttons.element(boundBy: 0).tap()
         stay(app, seconds: 3, "after leaving the story")
 

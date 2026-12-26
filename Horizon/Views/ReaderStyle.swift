@@ -82,7 +82,7 @@ enum ReaderPage {
         *{box-sizing:border-box}
         html{-webkit-text-size-adjust:100%}
         body{margin:0;background:var(--bg);color:var(--ink);font:\(Int(scaled))px/1.58 \(font.css);overflow-wrap:break-word}
-        .hero{display:block;width:100%;aspect-ratio:1.18;object-fit:cover;border-radius:0}
+        .hero{display:block;width:100%;aspect-ratio:1.18;max-height:62vh;object-fit:cover;border-radius:0}
         main{padding:22px 24px 140px;max-width:720px;margin:0 auto}
         .meta{font:14px/1.4 -apple-system;color:var(--dim);display:flex;justify-content:space-between;gap:16px;margin:0 0 12px}
         h1{font-size:1.68em;line-height:1.16;letter-spacing:-.018em;margin:0 0 .3em;font-weight:650}
@@ -98,6 +98,10 @@ enum ReaderPage {
         pre{overflow-x:auto;padding:14px;border-radius:14px;background:color-mix(in srgb,var(--ink) 8%,transparent)}
         table{display:block;overflow-x:auto;border-collapse:collapse;font-size:.9em}
         td,th{padding:8px 10px;border-bottom:1px solid color-mix(in srgb,var(--ink) 18%,transparent);text-align:left}
+        a.mark{background:color-mix(in srgb,#f26b1d 28%,transparent);text-decoration:none;border-radius:4px;padding:.06em 0;-webkit-box-decoration-break:clone}
+        a.video{position:relative;display:flex;align-items:flex-end;min-height:96px;margin:0 0 1.05em;border-radius:14px;overflow:hidden;background:#14161a;text-decoration:none}
+        a.video img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:0;opacity:.82}
+        a.video span{position:absolute;left:14px;bottom:12px;padding:8px 14px;border-radius:99px;background:rgba(0,0,0,.68);color:#fff;font:600 15px/1.2 -apple-system}
         hr{border:0;height:1px;background:color-mix(in srgb,var(--ink) 18%,transparent);margin:2em 0}
         """
     }
@@ -117,17 +121,48 @@ enum ReaderPage {
             // A page often repeats the lead picture at another size, under another address.
             if fullHTML != nil { body = removeOpeningImage(from: body) }
         }
+        if article.isSaved {
+            hero = useStoredPictures(in: hero, base: article.linkURL)
+            body = useStoredPictures(in: body, base: article.linkURL)
+        }
         let date = article.published.formatted(date: .abbreviated, time: .shortened)
         let by = article.author.map { "<p class=\"by\">\(HTMLText.escape($0)), \(date)</p>" } ?? "<p class=\"by\">\(date)</p>"
         return """
         <!doctype html><html><head><meta charset="utf-8">
-        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src http: https: data:; media-src http: https:; style-src 'unsafe-inline'">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src http: https: data: \(SavedPictures.scheme):; media-src http: https:; style-src 'unsafe-inline'">
         <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
         <style id="reader">\(css)</style></head><body>\(hero)<main>
-        <p class="meta"><span>\(HTMLText.escape(article.feedTitle))</span><span>\(article.minutes) min read</span></p>
+        <p class="meta"><span>\(HTMLText.escape(article.feedTitle))</span><span>\(article.minutes.map { "\($0) min read" } ?? "")</span></p>
         <h1>\(HTMLText.escape(article.title))</h1>\(by)
         \(body)</main></body></html>
         """
+    }
+
+    /// Every picture the story shows, for reading offline.
+    @MainActor
+    static func pictures(in article: Article) -> [String] {
+        let full = article.fullHTML != nil
+        let inside = HTMLText.tags("img", in: article.fullHTML ?? article.html).compactMap { tag in
+            HTMLText.attribute("src", in: tag).flatMap { HTMLText.resolve($0, base: article.linkURL) }
+        }
+        var seen = Set<String>()
+        return ([article.leadImage(full: full), article.image].compactMap { $0 } + inside.prefix(30)).filter { seen.insert($0).inserted }
+    }
+
+    /// Points pictures of a saved story at the copies on this iPhone.
+    private static func useStoredPictures(in html: String, base: URL?) -> String {
+        var html = html
+        var found = false
+        for tag in HTMLText.tags("img", in: html) {
+            guard let address = HTMLText.attribute("src", in: tag).flatMap({ HTMLText.resolve($0, base: base) }),
+                  let stored = SavedPictures.stored(address) else { continue }
+            let alt = HTMLText.escape(HTMLText.attribute("alt", in: tag) ?? "")
+            let style = HTMLText.attribute("class", in: tag) == "hero" ? " class=\"hero\"" : ""
+            html = html.replacingOccurrences(of: tag, with: "<img\(style) alt=\"\(alt)\" src=\"\(stored)\">")
+            found = true
+        }
+        // Other sizes of the same pictures would be chosen over the stored ones.
+        return found ? HTMLText.replace(html, #"(?i)<source\b[^>]*srcset[^>]*>"#, "") : html
     }
 
     /// Avoids showing the lead picture twice.
@@ -171,15 +206,28 @@ enum ReaderPage {
         return html.replacingCharacters(in: range, with: "")
     }
 
-    /// Embedded players need scripts, so they become plain links.
+    /// Embedded players need scripts, so they become a picture that opens the video.
     private static func videoLinks(_ html: String) -> String {
         var html = html
         for tag in HTMLText.tags("iframe", in: html) {
             let source = HTMLText.attribute("src", in: tag).flatMap { HTMLText.resolve($0, base: URL(string: "https://example.com")) }
-            let link = source.map { "<p><a href=\"\(HTMLText.escape($0))\">Open embedded content</a></p>" } ?? ""
-            html = html.replacingOccurrences(of: tag, with: link)
+            html = html.replacingOccurrences(of: tag, with: source.flatMap { URL(string: $0) }.map(videoLink) ?? "")
         }
         return html
+    }
+
+    private static func videoLink(_ url: URL) -> String {
+        let host = url.host()?.replacingOccurrences(of: "www.", with: "") ?? ""
+        let site = host.hasPrefix("youtube") ? "YouTube" : host.hasSuffix("vimeo.com") ? "Vimeo" : nil
+        guard let site else { return "<p><a href=\"\(HTMLText.escape(url.absoluteString))\">Open embedded content from \(HTMLText.escape(host))</a></p>" }
+        var address = url.absoluteString
+        var picture = ""
+        let parts = url.pathComponents
+        if site == "YouTube", parts.count == 3, parts[1] == "embed", parts[2].wholeMatch(of: /[\w-]{11}/) != nil {
+            address = "https://www.youtube.com/watch?v=\(parts[2])"
+            picture = "<img alt=\"\" src=\"https://i.ytimg.com/vi/\(parts[2])/hqdefault.jpg\">"
+        }
+        return "<a class=\"video\" href=\"\(HTMLText.escape(address))\">\(picture)<span>▶ Watch on \(site)</span></a>"
     }
 }
 

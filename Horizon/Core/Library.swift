@@ -2,18 +2,40 @@ import Foundation
 import Observation
 import SwiftData
 
-/// Owns every change to feeds and stories.
+/// Owns every change to feeds and stories. Refreshing is in Library+Refresh.swift,
+/// and full stories are in Library+FullText.swift.
 @MainActor
 @Observable
 final class Library {
-    private(set) var isRefreshing = false
+    /// A short message at the bottom of the screen, which may offer to undo.
+    struct Notice: Identifiable {
+        let id = UUID()
+        var text: String
+        var undo: (() -> Void)?
+    }
+
+    var isRefreshing = false
+    private(set) var counts = LibraryCounts()
+    var notice: Notice?
+
     @ObservationIgnored let context: ModelContext
-    @ObservationIgnored private var lastRefresh: Date?
-    @ObservationIgnored private var refreshing: Task<Void, Never>?
+    /// The story on screen, which must not be tidied away.
+    @ObservationIgnored var openStory: String?
+    @ObservationIgnored var lastRefresh: Date?
+    @ObservationIgnored var refreshing: Task<Void, Never>?
+    @ObservationIgnored var news: [FeedWriter.News] = []
+    @ObservationIgnored private var counting: Task<Void, Never>?
     /// Stories whose page had nothing more than the feed, this launch.
-    @ObservationIgnored private var nothingMore: Set<String> = []
+    @ObservationIgnored var nothingMore: Set<String> = []
+    @ObservationIgnored var loading: [String: Task<FullStory, Never>] = [:]
+    /// Saved stories already looked at for offline reading, this launch.
+    @ObservationIgnored var keptOffline: Set<String> = []
 
     init(context: ModelContext) { self.context = context }
+
+    func save() { try? context.save() }
+
+    // MARK: Feeds
 
     var feeds: [Feed] { (try? context.fetch(FetchDescriptor<Feed>(sortBy: [SortDescriptor(\.title)]))) ?? [] }
 
@@ -30,6 +52,7 @@ final class Library {
         merge(found.feed, into: feed)
         feed.lastRefreshed = .now
         save()
+        contentChanged()
         return feed
     }
 
@@ -51,6 +74,7 @@ final class Library {
     }
 
     /// Returns how many feeds were new.
+    @discardableResult
     func importFeeds(_ entries: [OPML.Entry]) -> Int {
         var known = Set(feeds.map(\.url))
         var added = 0
@@ -62,6 +86,15 @@ final class Library {
         }
         save()
         return added
+    }
+
+    /// Feeds sent from another app's share button since Horizon was last open.
+    func importSharedFeeds() -> Bool {
+        let waiting = SharedFeed.takeAll()
+        guard !waiting.isEmpty else { return false }
+        let added = importFeeds(waiting.map { .init(title: $0.title, url: $0.url, siteURL: $0.siteURL, folder: "") })
+        if added > 0 { notice = Notice(text: added == 1 ? "Added \(waiting[0].title)" : "Added \(added) feeds") }
+        return added > 0
     }
 
     func exportFeeds() -> String {
@@ -81,23 +114,51 @@ final class Library {
         save()
     }
 
-    /// Saved stories outlive the feed they came from.
+    /// Saved and highlighted stories outlive the feed they came from.
     func unsubscribe(_ feed: Feed) {
-        for article in feed.articles ?? [] where article.isSaved { article.feed = nil }
+        for article in feed.articles ?? [] where article.isKept { article.feed = nil }
         save()
         context.delete(feed)
         save()
+        contentChanged()
+    }
+
+    // MARK: Stories
+
+    func article(_ uid: String) -> Article? {
+        try? context.fetch(FetchDescriptor<Article>(predicate: #Predicate { $0.uid == uid })).first
     }
 
     func markRead(_ articles: [Article], _ read: Bool = true) {
         for article in withCopies(articles) { article.set(\.isRead, to: read) }
         save()
+        updateCounts()
+    }
+
+    /// Marks a whole list, and offers to take it back.
+    func markAllRead(_ articles: [Article]) {
+        let unread = articles.filter { !$0.isRead }
+        guard !unread.isEmpty else { return }
+        let uids = withCopies(unread).filter { !$0.isRead }.map(\.uid)
+        markRead(unread)
+        let count = unread.oncePerStory.count
+        notice = Notice(text: "\(count) \(count == 1 ? "story" : "stories") marked as read") { [weak self] in
+            guard let self else { return }
+            let filter = #Predicate<Article> { uids.contains($0.uid) }
+            for article in (try? context.fetch(FetchDescriptor<Article>.list(filter))) ?? [] { article.set(\.isRead, to: false) }
+            save()
+            updateCounts()
+        }
     }
 
     func toggleSaved(_ article: Article) {
         let saved = !article.isSaved
-        for copy in withCopies([article]) { copy.set(\.isSaved, to: saved) }
+        for copy in withCopies([article]) {
+            copy.set(\.isSaved, to: saved)
+            copy.savedAt = saved ? .now : nil
+        }
         save()
+        if saved { keepOffline(article) } else { forgetOffline(article) }
     }
 
     /// The stories, plus the same ones in other feeds.
@@ -107,211 +168,67 @@ final class Library {
         return articles + others
     }
 
-    /// Stories stored by older builds have no key, or one made by older rules.
-    private func updateStoryKeys() {
-        let setting = "storyKeyVersion"
-        guard UserDefaults.standard.integer(forKey: setting) < Article.storyKeyVersion,
-              let all = try? context.fetch(FetchDescriptor<Article>.list()) else { return }
-        for article in all { article.set(\.story, to: Article.storyKey(link: article.link) ?? article.uid) }
-        save()
-        UserDefaults.standard.set(Article.storyKeyVersion, forKey: setting)
-    }
-
-    /// `again` reloads the page, for after signing in.
-    func loadFullText(for article: Article, again: Bool = false) async {
-        let uid = article.uid
-        guard let link = article.linkURL,
-              FullText.shouldFetch(link: link, feedWords: article.words, siteURL: article.feed?.siteURL ?? article.feedURL)
-        else {
-            article.dropFullStory()
-            return
-        }
-        // Signing in can open up more than this one story.
-        if again { nothingMore.removeAll() }
-        let isCurrent = article.fullHTML != nil && article.fullVersion == FullText.version
-        guard again || (!isCurrent && !nothingMore.contains(uid)) else { return }
-        let full = await PageLoader.article(at: link, feed: article.html, title: article.title)
-        // The story may have been removed while its page loaded.
-        guard !Task.isCancelled, article.modelContext != nil, !article.isDeleted, let full else { return }
-        apply(full, to: article)
-    }
-
-    func apply(_ full: FullArticle, to article: Article) {
-        let isOutdated = article.fullVersion != FullText.version
-        let teaser = article.title + " " + article.text.prefix(400)
-        guard FullText.isFuller(words: full.words, than: article.words), isOutdated || full.words > article.fullWords,
-              FullText.isAbout(teaser, page: full.page ?? HTMLText.plain(full.html)) else {
-            nothingMore.insert(article.uid)
-            // An older, messier copy is worse than what the feed sent.
-            if isOutdated { article.dropFullStory() }
-            return
-        }
-        article.fullHTML = full.html
-        article.fullWords = full.words
-        article.fullImage = full.image
-        article.fullVersion = FullText.version
-        save()
-    }
-
-    func refreshIfStale() async {
-        if let lastRefresh, Date.now.timeIntervalSince(lastRefresh) < 15 * 60 { return }
-        await refreshAll()
-    }
-
-    /// Joins a refresh that is already running, so pulling down waits for it.
-    func refreshAll() async {
-        if let refreshing { return await refreshing.value }
-        isRefreshing = true
-        let task = Task {
-            await refreshFeeds()
-            refreshing = nil
-            isRefreshing = false
-        }
-        refreshing = task
-        await task.value
-    }
-
-    private func refreshFeeds() async {
-        updateStoryKeys()
-
-        // Goes round again for feeds that were added while this was running.
-        var tried = Set<String>()
-        var reachedAny = false
-        while true {
-            let jobs: [RefreshQueue.Job] = feeds.filter { tried.insert($0.url).inserted }.compactMap { feed in
-                URL(string: feed.url).map { .init(url: $0, key: feed.url, etag: feed.etag, lastModified: feed.lastModified) }
-            }
-            if jobs.isEmpty { break }
-            // Plain tasks, not a task group: build 9 crashed inside Swift's TaskGroup
-            // on iOS 27.2 while refreshing.
-            let queue = RefreshQueue(jobs)
-            let workers = (0..<6).map { _ in
-                Task { () -> Bool in
-                    var reached = false
-                    while let job = queue.next() {
-                        do {
-                            let result = try await FeedClient.refresh(job.url, etag: job.etag, lastModified: job.lastModified)
-                            apply(.success(result), to: job.key)
-                            reached = true
-                        } catch {
-                            apply(.failure(error), to: job.key)
-                        }
-                    }
-                    return reached
-                }
-            }
-            for worker in workers {
-                let reached = await worker.value
-                reachedAny = reachedAny || reached
-            }
-        }
-        // Offline, so try again next time the app opens instead of waiting.
-        if reachedAny { lastRefresh = .now }
-        save()
-    }
-
-    private func apply(_ result: Swift.Result<FeedClient.Result, Error>, to key: String) {
-        // The feed may have been removed while its request was in flight.
-        guard let feed = feed(at: key) else { return }
-        switch result {
-        case .success(.unchanged):
-            feed.lastError = nil
-            feed.lastRefreshed = .now
-        case .success(.fresh(let parsed, let etag, let lastModified)):
-            merge(parsed, into: feed)
-            feed.etag = etag
-            feed.lastModified = lastModified
-            feed.lastError = nil
-            feed.lastRefreshed = .now
-        case .failure(let error):
-            // Being offline isn't the feed's fault, so don't put a warning on every one.
-            let own: [URLError.Code] = [.cancelled, .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed]
-            if error is CancellationError || (error as? URLError).map({ own.contains($0.code) }) == true { return }
-            feed.lastError = error.localizedDescription
-        }
-    }
-
     /// Adds new stories and updates changed ones without touching read or saved state.
     func merge(_ parsed: ParsedFeed, into feed: Feed, now: Date = .now) {
-        let key = feed.url
-        let isFirst = feed.lastRefreshed == nil
-        let stored = (try? context.fetch(FetchDescriptor<Article>(predicate: #Predicate { $0.feedURL == key }))) ?? []
-        var known = Dictionary(stored.map { ($0.uid, $0) }, uniquingKeysWith: { a, _ in a })
-        if feed.siteURL == nil, let site = parsed.siteURL { feed.siteURL = site }
+        let outcome = FeedMerge(context: context, mute: Mute(Mute.saved), now: now).merge(parsed, into: feed)
+        nothingMore.subtract(outcome.changed)
+        tidy(outcome.expired)
+    }
 
-        // The identifier can change while the story stays the same.
-        func story(_ link: String?, _ title: String) -> String? { link.map { $0 + "|" + title } }
-        let byStory = Dictionary(stored.compactMap { a in story(a.link, a.title).map { ($0, a) } }, uniquingKeysWith: { a, _ in a })
-
-        // Links that several stories here share, as in live blogs, don't tell them apart.
-        let keys = parsed.items.map { Article.storyKey(link: $0.link) }
-        let shared = Dictionary(keys.compactMap { $0 }.map { ($0, 1) }, uniquingKeysWith: +).filter { $0.value > 1 }
-        // Stories already read or saved in another feed. Looked up once, if anything is new.
-        lazy var elsewhere: [Article] = {
-            let wanted = keys.compactMap { $0 }
-            let filter = #Predicate<Article> { $0.feedURL != key && ($0.isRead || $0.isSaved) && wanted.contains($0.story) }
-            return (try? context.fetch(FetchDescriptor<Article>.list(filter))) ?? []
-        }()
-        lazy var readElsewhere = Set(elsewhere.filter(\.isRead).map(\.story))
-        lazy var savedElsewhere = Set(elsewhere.filter(\.isSaved).map(\.story))
-
-        var current = Set<String>()
-        for (item, itemKey) in zip(parsed.items, keys) {
-            let uid = key + "|" + item.id
-            guard current.insert(uid).inserted else { continue }
-            let article: Article
-            if let existing = known[uid] {
-                article = existing
-            } else if let same = story(item.link, item.title).flatMap({ byStory[$0] }) {
-                current.insert(same.uid)
-                article = same
-            } else {
-                article = Article(uid: uid, feedURL: key, published: min(item.published ?? now, now))
-                // A new feed shouldn't arrive with years of unread stories.
-                article.isRead = isFirst && now.timeIntervalSince(article.published) > 14 * 86_400
-                if let itemKey, shared[itemKey] == nil {
-                    if readElsewhere.contains(itemKey) { article.isRead = true }
-                    article.isSaved = savedElsewhere.contains(itemKey)
-                }
-                context.insert(article)
-                known[uid] = article
-            }
-            if article.feed == nil { article.feed = feed }
-            article.set(\.feedTitle, to: feed.title)
-            article.set(\.title, to: item.title)
-            article.set(\.author, to: item.author)
-            article.set(\.link, to: item.link)
-            article.set(\.story, to: itemKey.flatMap { shared[$0] == nil ? $0 : nil } ?? article.uid)
-            article.set(\.image, to: item.image)
-            article.set(\.imageWidth, to: item.imageWidth)
-            if article.html != item.html || article.text.isEmpty {
-                article.set(\.html, to: item.html)
-                let text = HTMLText.plain(item.html)
-                if text != article.text {
-                    article.text = text
-                    article.words = HTMLText.wordCount(text)
-                    // Read the page again next time, but keep the story until then.
-                    article.set(\.fullVersion, to: 0)
-                    nothingMore.remove(article.uid)
-                }
-            }
-        }
-        // Tidy up old read stories, but only once the publisher has dropped them,
-        // or they would come back as unread.
-        for article in stored where article.isRead && !article.isSaved && !current.contains(article.uid)
-            && now.timeIntervalSince(article.published) > 60 * 86_400 {
+    /// Removes stories whose time is up, and those left behind by removed feeds.
+    func tidy(_ expired: [String]) {
+        let filter = #Predicate<Article> { expired.contains($0.uid) || $0.feed == nil }
+        for article in (try? context.fetch(FetchDescriptor<Article>.list(filter))) ?? []
+        where !article.isKept && article.uid != openStory {
             context.delete(article)
         }
     }
 
-    private func save() { try? context.save() }
-}
+    // MARK: Highlights
 
-/// Feeds still waiting to be fetched.
-@MainActor
-private final class RefreshQueue {
-    struct Job: Sendable { var url: URL; var key: String; var etag: String?; var lastModified: String? }
-    private var jobs: [Job]
-    init(_ jobs: [Job]) { self.jobs = jobs }
-    func next() -> Job? { jobs.popLast() }
+    func highlight(_ article: Article, quote: String, occurrence: Int) {
+        context.insert(Highlight(article: article, quote: quote, occurrence: occurrence))
+        article.set(\.hasHighlights, to: true)
+        save()
+    }
+
+    func remove(_ highlight: Highlight) {
+        let uid = highlight.articleUID
+        context.delete(highlight)
+        save()
+        let left = try? context.fetchCount(FetchDescriptor<Highlight>(predicate: #Predicate { $0.articleUID == uid }))
+        if left == 0, let article = article(uid) { article.set(\.hasHighlights, to: false) }
+        save()
+    }
+
+    // MARK: Muted words
+
+    func setMuted(_ words: [String]) {
+        Mute.saved = words
+        let container = context.container
+        Task {
+            await FeedWriter.make(container).applyMute(words)
+            contentChanged()
+        }
+    }
+
+    // MARK: Counts
+
+    /// After stories came or went.
+    func contentChanged() {
+        updateCounts()
+        FeedIcons.shared.load(feeds)
+    }
+
+    func updateCounts() {
+        counting?.cancel()
+        let container = context.container
+        counting = Task {
+            // Several changes often come at once.
+            try? await Task.sleep(for: .milliseconds(80))
+            guard !Task.isCancelled else { return }
+            let new = await Task.detached(priority: .userInitiated) { LibraryCounts.make(in: container) }.value
+            if !Task.isCancelled, new != counts { counts = new }
+        }
+    }
 }

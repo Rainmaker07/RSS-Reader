@@ -106,7 +106,7 @@ enum FeedClient {
         return main + comments
     }
 
-    private static func get(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+    static func get(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw FeedError.badAddress }
         guard (200..<300).contains(http.statusCode) || http.statusCode == 304 else { throw FeedError.server(http.statusCode) }

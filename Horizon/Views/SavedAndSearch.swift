@@ -2,26 +2,120 @@ import SwiftData
 import SwiftUI
 
 struct SavedView: View {
-    @Query(FetchDescriptor<Article>.list(#Predicate<Article> { $0.isSaved }))
+    enum Part: String { case stories, highlights }
+
+    @Query(FetchDescriptor<Article>(predicate: #Predicate { $0.isSaved },
+                                    sortBy: [SortDescriptor(\.savedAt, order: .reverse), SortDescriptor(\.published, order: .reverse)]))
     private var articles: [Article]
+    @Query(sort: \Highlight.created, order: .reverse) private var highlights: [Highlight]
+    @State private var part = Part.stories
 
     var body: some View {
-        let articles = articles.oncePerStory
-        let uids = articles.map(\.uid)
         NavigationStack {
-            List(Array(articles.enumerated()), id: \.element.uid) { index, article in
-                StoryLink(article: article, route: .init(uids: uids, index: index)) { StoryRow(article: article) }
-            }
-            .listStyle(.plain)
-            .overlay {
-                if articles.isEmpty {
-                    ContentUnavailableView("Nothing saved yet", systemImage: "bookmark",
-                                           description: Text("Swipe left on a story to keep it here."))
+            Group {
+                switch part {
+                case .stories:
+                    StoryList(stories: articles.oncePerStory) {
+                        ContentUnavailableView("Nothing saved yet", systemImage: "bookmark",
+                                               description: Text("Swipe left on a story to keep it here, even offline."))
+                    }
+                case .highlights:
+                    HighlightList(highlights: highlights)
                 }
+            }
+            .topBar {
+                Picker("Show", selection: $part) {
+                    Text("Stories").tag(Part.stories)
+                    Text("Highlights").tag(Part.highlights)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 6)
             }
             .navigationTitle("Saved")
             .navigationDestination(for: ReaderRoute.self) { ReaderView(route: $0) }
+            .toolbar {
+                if part == .highlights, !highlights.isEmpty {
+                    ShareLink(item: highlights.map(\.asText).joined(separator: "\n\n"))
+                }
+            }
         }
+    }
+}
+
+private struct HighlightList: View {
+    var highlights: [Highlight]
+    @Environment(Library.self) private var library
+
+    var body: some View {
+        List(highlights) { highlight in
+            NavigationLink(value: ReaderRoute(uids: [highlight.articleUID], index: 0)) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(highlight.quote).font(.system(.body, design: .serif)).lineLimit(8)
+                        .padding(.leading, 12)
+                        .overlay(alignment: .leading) { Capsule().fill(Color.signal).frame(width: 3) }
+                    if !highlight.note.isEmpty { Text(highlight.note).font(.subheadline) }
+                    Text("\(highlight.articleTitle) · \(highlight.feedTitle)")
+                        .font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                }
+                .padding(.vertical, 6)
+            }
+            .navigationLinkIndicatorVisibility(.hidden)
+            .swipeActions {
+                Button("Remove", systemImage: "trash") { library.remove(highlight) }.tint(.red)
+            }
+            .contextMenu {
+                ShareLink(item: highlight.asText)
+                Button("Remove highlight", systemImage: "trash", role: .destructive) { library.remove(highlight) }
+            }
+        }
+        .listStyle(.plain)
+        .overlay {
+            if highlights.isEmpty {
+                ContentUnavailableView("No highlights yet", systemImage: "highlighter",
+                                       description: Text("Select text in a story, then choose Highlight."))
+            }
+        }
+    }
+}
+
+extension Highlight {
+    var asText: String {
+        "“\(quote)”" + (note.isEmpty ? "" : "\n\(note)") + "\n— \(articleTitle), \(feedTitle)"
+    }
+}
+
+/// Opened by tapping a highlight in a story.
+struct HighlightView: View {
+    @Bindable var highlight: Highlight
+    @Environment(Library.self) private var library
+    @Environment(\.dismiss) private var dismiss
+    @State private var isRemoving = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section { Text(highlight.quote).font(.system(.body, design: .serif)) }
+                Section("Note") {
+                    TextField("Add a note", text: $highlight.note, axis: .vertical).lineLimit(3...10)
+                }
+                Section {
+                    ShareLink(item: highlight.asText)
+                    Button("Remove highlight", systemImage: "trash", role: .destructive) {
+                        // Once the sheet has let go of it.
+                        isRemoving = true
+                        dismiss()
+                    }
+                }
+            }
+            .navigationTitle("Highlight")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done", systemImage: "checkmark") { dismiss() } }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .onDisappear { if isRemoving { library.remove(highlight) } else { library.save() } }
     }
 }
 
@@ -59,17 +153,11 @@ private struct SearchResults: View {
     }
 
     var body: some View {
-        let results = query.isEmpty ? [] : articles.oncePerStory
-        let uids = results.map(\.uid)
-        List(Array(results.enumerated()), id: \.element.uid) { index, article in
-            StoryLink(article: article, route: .init(uids: uids, index: index)) { StoryRow(article: article) }
-        }
-        .listStyle(.plain)
-        .overlay {
+        StoryList(stories: query.isEmpty ? [] : articles.oncePerStory) {
             if query.isEmpty {
                 ContentUnavailableView("Search your stories", systemImage: "magnifyingglass",
                                        description: Text("Finds words in titles, stories and feed names, even offline."))
-            } else if results.isEmpty {
+            } else {
                 ContentUnavailableView.search(text: query)
             }
         }

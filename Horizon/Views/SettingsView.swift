@@ -29,6 +29,11 @@ struct SettingsView: View {
                     Text("Opening a story loads its page from the publisher, which can set cookies and run its scripts. To read a subscription, tap the globe on a story and sign in.")
                 }
                 Section {
+                    NavigationLink("Muted words") { MutedWordsView() }
+                } footer: {
+                    Text("Hide stories about things you’d rather not read. For notifications, touch and hold a feed in Feeds.")
+                }
+                Section {
                     Button("Import feeds", systemImage: "square.and.arrow.down") { isImporting = true }
                     Button("Export feeds", systemImage: "square.and.arrow.up") {
                         export = OPMLDocument(text: library.exportFeeds())
@@ -89,5 +94,44 @@ struct SettingsView: View {
         } catch {
             message = error.localizedDescription
         }
+    }
+}
+
+struct MutedWordsView: View {
+    @Environment(Library.self) private var library
+    @State private var words = Mute.saved
+    @State private var new = ""
+
+    var body: some View {
+        Form {
+            Section {
+                HStack {
+                    TextField("Word or phrase", text: $new).onSubmit(add).submitLabel(.done)
+                    Button("Add", action: add).disabled(new.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            } footer: {
+                Text("Stories with one of these in the headline or opening lines disappear from your lists, notifications and the widget. Saved and Search still show them.")
+            }
+            if !words.isEmpty {
+                Section("Muted") {
+                    ForEach(words, id: \.self) { Text($0) }
+                        .onDelete {
+                            words.remove(atOffsets: $0)
+                            library.setMuted(words)
+                        }
+                }
+            }
+        }
+        .navigationTitle("Muted words")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { if !words.isEmpty { EditButton() } }
+    }
+
+    private func add() {
+        let word = new.trimmingCharacters(in: .whitespacesAndNewlines)
+        new = ""
+        guard !word.isEmpty, !words.contains(where: { $0.caseInsensitiveCompare(word) == .orderedSame }) else { return }
+        words.insert(word, at: 0)
+        library.setMuted(words)
     }
 }

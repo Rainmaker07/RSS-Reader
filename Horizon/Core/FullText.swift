@@ -52,6 +52,29 @@ enum FullText {
     }
 }
 
+struct PageState {
+    var words: Int
+    /// The publisher says the story is for subscribers. Signed-in pages often begin with
+    /// a teaser and add the rest later, so those always get the full wait.
+    var isPaid: Bool
+}
+
+/// Notices when a page has clearly shown its whole story, even while adverts still load.
+struct Settled {
+    var needed: Int
+    private var last = -1
+    private var repeats = 0
+
+    init(needed: Int) { self.needed = needed }
+
+    /// True once there is enough text and it has stopped growing for about a second.
+    mutating func add(_ state: PageState) -> Bool {
+        repeats = state.words == last ? repeats + 1 : 0
+        last = state.words
+        return !state.isPaid && state.words >= needed && repeats >= 4
+    }
+}
+
 /// Loads one page off screen and runs Mozilla's Readability over it.
 @MainActor
 final class PageLoader: NSObject, WKNavigationDelegate {
@@ -95,8 +118,10 @@ final class PageLoader: NSObject, WKNavigationDelegate {
         do {
             let clock = ContinuousClock()
             let start = clock.now
+            var settled = Settled(needed: max(300, HTMLText.wordCount(HTMLText.plain(feed)) * 13 / 10 + 50))
+            var isEarly = false
             while view.isLoading {
-                try await Task.sleep(for: .milliseconds(100))
+                try await Task.sleep(for: .milliseconds(200))
                 guard let arrived else {
                     // Nothing yet: a slow connection, or the web engine still starting up.
                     if clock.now - start > .seconds(30) { return nil }
@@ -105,10 +130,15 @@ final class PageLoader: NSObject, WKNavigationDelegate {
                 // Some pages never stop loading adverts. The story is there long before.
                 let waited = clock.now - arrived
                 if waited > .seconds(15) { break }
-                if waited > .seconds(6), await isParsed() { break }
+                guard let state = await pageState() else { continue }
+                if waited > .seconds(6) { break }
+                if settled.add(state) {
+                    isEarly = true
+                    break
+                }
             }
             // Lets pages that build themselves with scripts finish.
-            try await Task.sleep(for: .seconds(1))
+            if !isEarly { try await Task.sleep(for: .seconds(1)) }
 
             guard status < 400, let script = Self.script else { return nil }
             // A separate world, so the page's own scripts can't interfere.
@@ -123,9 +153,18 @@ final class PageLoader: NSObject, WKNavigationDelegate {
         }
     }
 
-    private func isParsed() async -> Bool {
-        let state = try? await view.callAsyncJavaScript("return document.readyState", contentWorld: .defaultClient)
-        return (state as? String).map { $0 != "loading" } ?? false
+    /// Nil until the page itself has been read to its end.
+    private func pageState() async -> PageState? {
+        let script = """
+        if (document.readyState === 'loading') return null;
+        const words = [...document.querySelectorAll('p')].reduce((n, p) => n + (p.textContent.match(/\\S+/g) || []).length, 0);
+        const isPaid = [...document.querySelectorAll('script[type="application/ld+json"]')]
+            .some(s => /"isAccessibleForFree"\\s*:\\s*"?false/i.test(s.textContent));
+        return { words, isPaid };
+        """
+        guard let state = try? await view.callAsyncJavaScript(script, contentWorld: .defaultClient) as? [String: Any],
+              let words = state["words"] as? Int else { return nil }
+        return PageState(words: words, isPaid: state["isPaid"] as? Bool ?? false)
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { arrived = .now }

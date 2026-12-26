@@ -16,6 +16,8 @@ final class Feed {
     var lastError: String?
     var etag: String?
     var lastModified: String?
+    /// Whether new stories found in the background send a notification.
+    var notifies: Bool = false
     @Relationship(deleteRule: .cascade, inverse: \Article.feed) var articles: [Article]? = []
 
     init(url: String, title: String, siteURL: String? = nil, folder: String = "") {
@@ -50,6 +52,13 @@ final class Article {
     var story: String = ""
     var isRead: Bool = false
     var isSaved: Bool = false
+    var savedAt: Date?
+    /// Holds a word the reader never wants to see.
+    var isMuted: Bool = false
+    /// Highlighted stories are kept, like saved ones.
+    var hasHighlights: Bool = false
+    /// The paragraph last at the top of the screen, to carry on from there.
+    var place: Int = 0
     var feedURL: String = ""
     var feedTitle: String = ""
     var feed: Feed?
@@ -89,7 +98,12 @@ final class Article {
     func leadImage(full: Bool) -> String? {
         full && image != nil && !hasLargeImage ? fullImage ?? image : image
     }
-    var minutes: Int { max(1, Int((Double(max(words, fullWords)) / 230).rounded())) }
+    var isKept: Bool { isSaved || hasHighlights }
+    /// Nil while only a short teaser is known, whose length says nothing about the story's.
+    var minutes: Int? {
+        guard fullWords > 0 || words >= 300 else { return nil }
+        return max(1, Int((Double(max(words, fullWords)) / 230).rounded()))
+    }
 
     static let longReadWords = 1200
 
@@ -103,6 +117,28 @@ final class Article {
         set(\.fullHTML, to: nil)
         set(\.fullWords, to: 0)
         set(\.fullImage, to: nil)
+    }
+}
+
+/// A passage marked in a story. Holds what it needs to be read without it.
+@Model
+final class Highlight {
+    var key: String = UUID().uuidString
+    var articleUID: String = ""
+    var articleTitle: String = ""
+    var feedTitle: String = ""
+    var quote: String = ""
+    /// Which one to mark when the same words appear more than once.
+    var occurrence: Int = 0
+    var note: String = ""
+    var created: Date = Date.now
+
+    init(article: Article, quote: String, occurrence: Int) {
+        articleUID = article.uid
+        articleTitle = article.title
+        feedTitle = article.feedTitle
+        self.quote = quote
+        self.occurrence = occurrence
     }
 }
 
@@ -133,5 +169,18 @@ extension Array where Element == Article {
             best[key] = article
         }
         return filter { best[$0.storyKey] === $0 }
+    }
+
+    /// At most this many stories from each feed, and how many were left out.
+    func capped(perFeed limit: Int) -> (shown: [Article], hidden: [String: Int]) {
+        var taken: [String: Int] = [:]
+        var hidden: [String: Int] = [:]
+        let shown = filter { article in
+            taken[article.feedURL, default: 0] += 1
+            guard taken[article.feedURL, default: 0] > limit else { return true }
+            hidden[article.feedURL, default: 0] += 1
+            return false
+        }
+        return (shown, hidden)
     }
 }

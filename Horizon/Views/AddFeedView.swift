@@ -57,13 +57,21 @@ struct AddFeedView: View {
                     }
                     if !isKnown { FolderSection(folder: $folder) }
                 } else if address.isEmpty {
-                    ForEach(FeedGroup.all) { group in
-                        Section {
-                            ForEach(group.feeds) { QuickAddRow(choice: $0) }
-                        } header: {
-                            Text(group.title)
-                        } footer: {
-                            if let note = group.note { Text(note) }
+                    Section("Ideas") {
+                        ForEach(FeedGroup.all) { group in
+                            NavigationLink {
+                                FeedGroupView(group: group)
+                            } label: {
+                                Label {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(group.title)
+                                        Text(group.feeds.map(\.title).joined(separator: ", "))
+                                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                    }
+                                } icon: {
+                                    Image(systemName: group.symbol)
+                                }
+                            }
                         }
                     }
                 }
@@ -92,7 +100,6 @@ struct AddFeedView: View {
                 found = nil
                 message = nil
             }
-            .onAppear { isFocused = true }
             .onDisappear { lookup?.cancel() }
         }
     }
@@ -117,15 +124,34 @@ struct AddFeedView: View {
     }
 }
 
+private struct FeedGroupView: View {
+    var group: FeedGroup
+    @Query private var feeds: [Feed]
+
+    var body: some View {
+        let known = feeds.map(\.url)
+        Form {
+            Section {
+                ForEach(group.feeds) { choice in
+                    QuickAddRow(choice: choice, isAdded: known.contains(where: choice.matches))
+                }
+            } footer: {
+                if let note = group.note { Text(note) }
+            }
+        }
+        .navigationTitle(group.title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
 private struct QuickAddRow: View {
     var choice: StarterFeed
+    var isAdded: Bool
     @Environment(Library.self) private var library
-    @Query private var feeds: [Feed]
     @State private var isAdding = false
     @State private var message: String?
 
     var body: some View {
-        let isAdded = feeds.contains { choice.matches($0.url) }
         Button {
             isAdding = true
             message = nil

@@ -3,23 +3,31 @@ import SwiftUI
 
 @main
 struct HorizonApp: App {
-    private let container: ModelContainer
-    @State private var library: Library
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate: AppDelegate
+    @State private var library = Self.open()
 
-    init() {
-        do {
-            container = try ModelContainer(for: Feed.self, Article.self)
-        } catch {
-            fatalError("Couldn’t open the library: \(error)")
-        }
-        _library = State(initialValue: Library(context: container.mainContext))
+    private static func open() -> Library? {
+        (try? ModelContainer(for: Feed.self, Article.self, Highlight.self)).map { Library(context: $0.mainContext) }
     }
 
     var body: some Scene {
+        let library = library
         WindowGroup {
-            RootView().environment(library)
+            if let library {
+                RootView().environment(library).modelContainer(library.context.container)
+            } else {
+                ContentUnavailableView {
+                    Label("Horizon can’t open your stories", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text("Your iPhone may be out of space. Free some up, then try again.")
+                } actions: {
+                    Button("Try again") { self.library = Self.open() }.buttonStyle(.glass)
+                }
+            }
         }
-        .modelContainer(container)
+        .backgroundTask(.appRefresh(BackgroundRefresh.identifier)) {
+            if let library { await BackgroundRefresh.run(library) }
+        }
     }
 }
 
@@ -29,13 +37,14 @@ struct RootView: View {
     @Environment(Library.self) private var library
     @Environment(\.scenePhase) private var phase
     @State private var section = Section.today
+    @State private var todayPath = NavigationPath()
     /// Moves Today on when the date rolls over, without closing an open story.
     @State private var day = Calendar.current.startOfDay(for: .now)
 
     var body: some View {
         TabView(selection: $section) {
             Tab("Today", systemImage: "doc.text.image", value: Section.today) {
-                TodayView(day: day, showFeeds: { section = .feeds })
+                TodayView(day: day, slowFeeds: library.counts.slowFeeds, path: $todayPath, showFeeds: { section = .feeds })
             }
             Tab("Feeds", systemImage: "dot.radiowaves.up.forward", value: Section.feeds) { FeedsView() }
             Tab("Saved", systemImage: "bookmark", value: Section.saved) { SavedView() }
@@ -43,17 +52,70 @@ struct RootView: View {
         }
         .tabBarMinimizeBehavior(.onScrollDown)
         .tint(.primary)
+        .overlay(alignment: .bottom) { NoticeView() }
         .task(id: phase) {
-            guard phase == .active else { return }
-            day = Calendar.current.startOfDay(for: .now)
-            await library.refreshIfStale()
+            switch phase {
+            case .active:
+                day = Calendar.current.startOfDay(for: .now)
+                library.contentChanged()
+                if library.importSharedFeeds() { await library.refreshAll() } else { await library.refreshIfStale() }
+            case .background:
+                BackgroundRefresh.schedule()
+                library.save()
+                await WidgetFeed.publish(library)
+            default:
+                break
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: DispatchQueue.main)) { _ in
             day = Calendar.current.startOfDay(for: .now)
         }
+        .onOpenURL { url in
+            if let uid = StoryAddress.uid(in: url) { Router.shared.story = uid }
+        }
+        .onChange(of: Router.shared.story, initial: true) { _, uid in
+            guard let uid else { return }
+            Router.shared.story = nil
+            guard library.article(uid) != nil else { return }
+            section = .today
+            todayPath = NavigationPath([ReaderRoute(uids: [uid], index: 0)])
+        }
         #if DEBUG
         .task { await Demo.prepare(library) { section = $0 } }
         #endif
+    }
+}
+
+/// The message at the bottom of the screen, with a way to undo.
+private struct NoticeView: View {
+    @Environment(Library.self) private var library
+
+    var body: some View {
+        ZStack {
+            if let notice = library.notice {
+                HStack(spacing: 14) {
+                    Text(notice.text).font(.subheadline)
+                    if let undo = notice.undo {
+                        Button("Undo") {
+                            undo()
+                            library.notice = nil
+                        }
+                        .font(.subheadline.bold())
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 12)
+                .glassEffect(.regular.interactive())
+                .padding(.bottom, 72)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .task(id: notice.id) {
+                    AccessibilityNotification.Announcement(notice.text).post()
+                    try? await Task.sleep(for: .seconds(6))
+                    if !Task.isCancelled { library.notice = nil }
+                }
+            }
+        }
+        .animation(.snappy, value: library.notice?.id)
     }
 }
 
@@ -64,6 +126,8 @@ enum Demo {
     static var openFirst: Bool { UserDefaults.standard.bool(forKey: "openFirst") }
     static var showAdd: Bool { UserDefaults.standard.bool(forKey: "showAdd") }
     static var showText: Bool { UserDefaults.standard.bool(forKey: "showText") }
+    /// Skips to a later part of Today.
+    static var scrolls: Bool { UserDefaults.standard.bool(forKey: "scrolls") }
 
     static func prepare(_ library: Library, go: (RootView.Section) -> Void) async {
         switch UserDefaults.standard.string(forKey: "screen") {

@@ -10,7 +10,6 @@ enum StoryScope: Hashable {
 struct FeedsView: View {
     @Environment(Library.self) private var library
     @Query(sort: \Feed.title) private var feeds: [Feed]
-    @Query(FetchDescriptor<Article>.list(#Predicate<Article> { !$0.isRead })) private var unread: [Article]
     @State private var path = NavigationPath()
     @State private var isAdding = false
     @State private var showsSettings = false
@@ -20,16 +19,14 @@ struct FeedsView: View {
     @State private var removing: Feed?
 
     var body: some View {
-        let counts = Dictionary(grouping: unread, by: \.feedURL).mapValues(\.count)
-        let stories = unread.oncePerStory
-        let long = stories.count { $0.words >= Article.longReadWords }
+        let counts = library.counts
         let folders = Dictionary(grouping: feeds, by: \.folder)
         NavigationStack(path: $path) {
             List {
                 Section {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible())], spacing: 10) {
-                        SmartCard(title: "Unread", symbol: "circle.fill", count: stories.count) { path.append(StoryScope.unread) }
-                        SmartCard(title: "Long reads", symbol: "clock", count: long) { path.append(StoryScope.longReads) }
+                        SmartCard(title: "Unread", symbol: "circle.fill", count: counts.unread) { path.append(StoryScope.unread) }
+                        SmartCard(title: "Long reads", symbol: "clock", count: counts.longReads) { path.append(StoryScope.longReads) }
                     }
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
@@ -47,7 +44,7 @@ struct FeedsView: View {
                 // Feeds without a folder come last.
                 ForEach(feeds.folderNames + (folders[""] == nil ? [] : [""]), id: \.self) { folder in
                     Section {
-                        ForEach(folders[folder] ?? []) { row($0, counts[$0.url] ?? 0) }
+                        ForEach(folders[folder] ?? []) { row($0, counts.perFeed[$0.url] ?? 0) }
                     } header: {
                         if !folder.isEmpty {
                             NavigationLink(value: StoryScope.folder(folder)) {
@@ -67,7 +64,7 @@ struct FeedsView: View {
             .listStyle(.insetGrouped)
             .refreshable { await library.refreshAll() }
             .navigationTitle("Feeds")
-            .navigationDestination(for: StoryScope.self) { StoryListView(scope: $0) }
+            .navigationDestination(for: StoryScope.self) { StoryListView(scope: $0, feeds: feeds) }
             .navigationDestination(for: ReaderRoute.self) { ReaderView(route: $0) }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -115,6 +112,9 @@ struct FeedsView: View {
                     }
                 }
                 Spacer()
+                if feed.notifies {
+                    Image(systemName: "bell.fill").font(.caption).foregroundStyle(.secondary).accessibilityLabel("Notifications on")
+                }
                 if count > 0 {
                     Text(count, format: .number).monospacedDigit().foregroundStyle(.secondary)
                         .accessibilityLabel("\(count) unread")
@@ -125,11 +125,34 @@ struct FeedsView: View {
             Button("Remove", systemImage: "trash") { removing = feed }.tint(.red)
         }
         .contextMenu {
-            Button("Mark all as read", systemImage: "checkmark") { library.markRead(feed.articles ?? []) }
+            Button("Mark all as read", systemImage: "checkmark") { library.markAllRead(feed.articles ?? []) }
+            Button(feed.notifies ? "Stop notifying me" : "Notify me about new stories",
+                   systemImage: feed.notifies ? "bell.slash" : "bell") { toggleNotifications(feed) }
             Button("Rename", systemImage: "pencil") { newName = feed.title; renaming = feed }
             Button("Move to folder", systemImage: "folder") { moving = feed }
             if let site = feed.siteURL.flatMap({ URL(string: $0) }) { ShareLink(item: site) }
             Button("Remove feed", systemImage: "trash", role: .destructive) { removing = feed }
+        }
+    }
+}
+
+private extension FeedsView {
+    func toggleNotifications(_ feed: Feed) {
+        if feed.notifies {
+            feed.notifies = false
+            library.save()
+            return
+        }
+        let title = feed.title
+        Task {
+            guard await BackgroundRefresh.askToNotify() else {
+                library.notice = .init(text: "Allow notifications for Horizon in Settings first.")
+                return
+            }
+            guard feed.modelContext != nil, !feed.isDeleted else { return }
+            feed.notifies = true
+            library.save()
+            library.notice = .init(text: "You’ll hear about new stories from \(title).")
         }
     }
 }
@@ -162,58 +185,55 @@ private struct SmartCard: View {
 
 struct StoryListView: View {
     var scope: StoryScope
+    var feeds: [Feed]
 
     @Environment(Library.self) private var library
-    @Query private var feeds: [Feed]
     @Query private var articles: [Article]
 
-    init(scope: StoryScope) {
+    init(scope: StoryScope, feeds: [Feed]) {
         self.scope = scope
-        let filter: Predicate<Article>?
+        self.feeds = feeds
+        var stories: FetchDescriptor<Article>
         switch scope {
         case .unread:
-            filter = #Predicate { !$0.isRead }
+            stories = .list(#Predicate { !$0.isRead && !$0.isMuted })
         case .longReads:
             let words = Article.longReadWords
-            filter = #Predicate { !$0.isRead && $0.words >= words }
+            stories = .list(#Predicate { !$0.isRead && !$0.isMuted && ($0.words >= words || $0.fullWords >= words) })
         case .feed(let url):
-            filter = #Predicate { $0.feedURL == url }
-        case .folder:
-            filter = nil
+            stories = .list(#Predicate { $0.feedURL == url && !$0.isMuted })
+        case .folder(let name):
+            let urls = Array(feeds.addresses(inFolder: name))
+            stories = .list(#Predicate { urls.contains($0.feedURL) && !$0.isMuted })
         }
-        _articles = Query(FetchDescriptor<Article>.list(filter))
-    }
-
-    private var stories: [Article] {
-        guard case .folder(let name) = scope else { return articles.oncePerStory }
-        let urls = feeds.addresses(inFolder: name)
-        return articles.filter { urls.contains($0.feedURL) }.oncePerStory
+        // More than anyone scrolls through. The rest is still found by Search.
+        stories.fetchLimit = 600
+        _articles = Query(stories)
     }
 
     private var title: String {
         switch scope {
         case .unread: "Unread"
         case .longReads: "Long reads"
-        case .folder(let name): name
+        case .folder(let name): name.isEmpty ? "Other" : name
         case .feed(let url): feeds.first { $0.url == url }?.title ?? "Feed"
         }
     }
 
     var body: some View {
-        let stories = stories
-        let uids = stories.map(\.uid)
-        List(Array(stories.enumerated()), id: \.element.uid) { index, article in
-            StoryLink(article: article, route: .init(uids: uids, index: index)) { StoryRow(article: article) }
-        }
-        .listStyle(.plain)
-        .overlay {
-            if stories.isEmpty { ContentUnavailableView("Nothing to read here", systemImage: "sun.horizon") }
+        let stories = articles.oncePerStory
+        StoryList(stories: stories) {
+            ContentUnavailableView {
+                Label("Nothing to read here", systemImage: "sun.horizon")
+            } description: {
+                if scope == .longReads { Text("Horizon learns how long a story is once it has loaded all of it.") }
+            }
         }
         .refreshable { await library.refreshAll() }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            Button("Mark all as read", systemImage: "checkmark") { library.markRead(stories) }
+            Button("Mark all as read", systemImage: "checkmark") { library.markAllRead(stories) }
                 .disabled(!stories.contains { !$0.isRead })
         }
     }

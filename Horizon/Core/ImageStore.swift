@@ -37,14 +37,10 @@ actor ImageStore {
                 // Decoded here, so scrolling doesn't have to.
                 return image.preparingForDisplay() ?? image
             }
-            var request = URLRequest(url: url)
-            request.setValue("image/*,*/*;q=0.5", forHTTPHeaderField: "Accept")
-            guard let (data, _) = try? await FeedClient.session.data(for: request), data.count < 30_000_000,
-                  let image = Self.shrink(data, to: pixels) else { return nil }
-            // JPEG would turn see-through parts black.
-            let opaque: [CGImageAlphaInfo] = [.none, .noneSkipFirst, .noneSkipLast]
-            let isOpaque = image.cgImage.map { opaque.contains($0.alphaInfo) } ?? true
-            try? (isOpaque ? image.jpegData(compressionQuality: 0.85) : image.pngData())?.write(to: file)
+            var data = SavedPictures.data(for: url.absoluteString)
+            if data == nil { data = await Self.download(url) }
+            guard let data, let image = Self.shrink(data, to: pixels) else { return nil }
+            try? Self.encode(image)?.write(to: file)
             return image
         }
         inFlight[key] = task
@@ -66,7 +62,22 @@ actor ImageStore {
         }
     }
 
-    private static func shrink(_ data: Data, to pixels: Int) -> UIImage? {
+    static func download(_ url: URL) async -> Data? {
+        var request = URLRequest(url: url)
+        request.setValue("image/*,*/*;q=0.5", forHTTPHeaderField: "Accept")
+        guard let (data, response) = try? await FeedClient.session.data(for: request), data.count < 30_000_000,
+              (response as? HTTPURLResponse).map({ $0.statusCode < 400 }) ?? true else { return nil }
+        return data
+    }
+
+    static func encode(_ image: UIImage) -> Data? {
+        // JPEG would turn see-through parts black.
+        let opaque: [CGImageAlphaInfo] = [.none, .noneSkipFirst, .noneSkipLast]
+        let isOpaque = image.cgImage.map { opaque.contains($0.alphaInfo) } ?? true
+        return isOpaque ? image.jpegData(compressionQuality: 0.85) : image.pngData()
+    }
+
+    static func shrink(_ data: Data, to pixels: Int) -> UIImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                   kCGImageSourceCreateThumbnailFromImageAlways: true,
