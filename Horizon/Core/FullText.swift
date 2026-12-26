@@ -82,6 +82,8 @@ final class PageLoader: NSObject, WKNavigationDelegate {
     private var status = 200
     /// When the page itself, rather than what it pulls in, began to arrive.
     private var arrived: ContinuousClock.Instant?
+    /// Nothing arrived at all.
+    private var isStuck = false
 
     /// Readability followed by our own clean-up.
     private static let script: String? = {
@@ -102,18 +104,25 @@ final class PageLoader: NSObject, WKNavigationDelegate {
 
     /// `feed` and `title` are what the feed showed, so none of it gets lost.
     static func article(at url: URL, feed: String = "", title: String = "") async -> FullArticle? {
-        let loader = PageLoader()
-        loader.view.load(URLRequest(url: url, timeoutInterval: 20))
-        return await loader.read(feed: feed, title: title)
+        await attempt(feed: feed, title: title) { $0.load(URLRequest(url: url, timeoutInterval: 20)) }
     }
 
     static func article(in html: String, baseURL: URL?, feed: String = "", title: String = "") async -> FullArticle? {
-        let loader = PageLoader()
-        loader.view.loadHTMLString(html, baseURL: baseURL)
-        return await loader.read(feed: feed, title: title)
+        await attempt(feed: feed, title: title) { $0.loadHTMLString(html, baseURL: baseURL) }
     }
 
-    private func read(feed: String, title: String) async -> FullArticle? {
+    /// Now and then iOS never gets a hidden page going. A fresh one nearly always works.
+    private static func attempt(feed: String, title: String, load: (WKWebView) -> Void) async -> FullArticle? {
+        for patience in [Duration.seconds(12), .seconds(25)] {
+            let loader = PageLoader()
+            load(loader.view)
+            let article = await loader.read(feed: feed, title: title, patience: patience)
+            if article != nil || !loader.isStuck { return article }
+        }
+        return nil
+    }
+
+    private func read(feed: String, title: String, patience: Duration) async -> FullArticle? {
         defer { view.stopLoading() }
         do {
             let clock = ContinuousClock()
@@ -124,7 +133,10 @@ final class PageLoader: NSObject, WKNavigationDelegate {
                 try await Task.sleep(for: .milliseconds(200))
                 guard let arrived else {
                     // Nothing yet: a slow connection, or the web engine still starting up.
-                    if clock.now - start > .seconds(30) { return nil }
+                    if clock.now - start > patience {
+                        isStuck = true
+                        return nil
+                    }
                     continue
                 }
                 // Some pages never stop loading adverts. The story is there long before.

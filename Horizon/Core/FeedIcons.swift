@@ -51,9 +51,12 @@ private enum IconFile {
         // An empty file means the site had none. Ask again after a week.
         if let date = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
            date > .now.addingTimeInterval(-7 * 86_400) { return nil }
-        guard let (data, response) = try? await FeedClient.get(URLRequest(url: page)) else { return nil }
-        let base = response.url ?? page
-        var addresses = FeedIconLinks.links(in: String(decoding: data.prefix(400_000), as: UTF8.self), base: base)
+        var request = URLRequest(url: page)
+        request.setValue("text/html,*/*;q=0.5", forHTTPHeaderField: "Accept")
+        let home = try? await FeedClient.get(request)
+        let base = home?.1.url ?? page
+        // Some pages put a lot of styling before their icons.
+        var addresses = home.map { FeedIconLinks.links(in: String(decoding: $0.0.prefix(2_000_000), as: UTF8.self), base: base) } ?? []
         for path in ["/apple-touch-icon.png", "/favicon.ico"] {
             if let url = URL(string: path, relativeTo: base)?.absoluteURL, !addresses.contains(url) { addresses.append(url) }
         }
@@ -65,7 +68,8 @@ private enum IconFile {
             try? tile.pngData()?.write(to: file, options: .atomic)
             return tile
         }
-        try? Data().write(to: file)
+        // Offline says nothing about the site.
+        if home != nil { try? Data().write(to: file) }
         return nil
     }
 

@@ -23,13 +23,19 @@ struct LibraryCounts: Sendable, Equatable {
         result.unread = once.count
         result.longReads = once.count { max($0.words, $0.fullWords) >= Article.longReadWords }
 
-        let since = now.addingTimeInterval(-14 * 86_400)
+        // Posts a day, over the time the stored stories cover. A new feed only holds its
+        // latest few, so counting them alone would make a busy one look slow.
+        let since = now.addingTimeInterval(-60 * 86_400)
         var recent = FetchDescriptor<Article>(predicate: #Predicate { $0.published >= since })
-        recent.propertiesToFetch = [\.feedURL]
-        var posts: [String: Int] = [:]
-        for story in (try? context.fetch(recent)) ?? [] { posts[story.feedURL, default: 0] += 1 }
-        let feeds = (try? context.fetch(FetchDescriptor<Feed>())) ?? []
-        result.slowFeeds = Set(feeds.map(\.url).filter { posts[$0, default: 0] <= 10 })
+        recent.propertiesToFetch = [\.feedURL, \.published]
+        var posts: [String: (count: Int, oldest: Date)] = [:]
+        for story in (try? context.fetch(recent)) ?? [] {
+            let known = posts[story.feedURL] ?? (0, now)
+            posts[story.feedURL] = (known.count + 1, min(known.oldest, story.published))
+        }
+        result.slowFeeds = Set(posts.filter { _, posts in
+            Double(posts.count) / max(3, now.timeIntervalSince(posts.oldest) / 86_400) <= 0.8
+        }.keys)
         return result
     }
 }

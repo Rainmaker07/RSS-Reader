@@ -223,11 +223,12 @@ extension View {
 
     /// On iOS 26 a safe area bar fades out the large title above it.
     @ViewBuilder
-    func topBar(@ViewBuilder _ bar: () -> some View) -> some View {
+    func topBar(@ViewBuilder _ bar: @escaping () -> some View) -> some View {
         if #available(iOS 27, *) {
             safeAreaBar(edge: .top, content: bar)
         } else {
-            safeAreaInset(edge: .top, spacing: 0, content: bar)
+            safeAreaInset(edge: .top, spacing: 0) { bar().frame(maxWidth: .infinity).background(.bar) }
+                .scrollEdgeEffectStyle(.hard, for: .top)
         }
     }
 }

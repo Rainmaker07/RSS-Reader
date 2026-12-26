@@ -69,7 +69,7 @@ struct AddFeedView: View {
                                             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                     }
                                 } icon: {
-                                    Image(systemName: group.symbol)
+                                    Image(systemName: group.symbol).foregroundStyle(Color.primary)
                                 }
                             }
                         }

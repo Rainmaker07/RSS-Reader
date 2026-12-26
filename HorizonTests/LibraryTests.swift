@@ -296,6 +296,17 @@ struct LibraryTests {
         #expect(articles.isEmpty && library.feeds.isEmpty)
     }
 
+    @Test func onlyFeedsThatPostRarelyAreSlow() {
+        func add(_ name: String, _ ages: [Double]) {
+            let items = ages.enumerated().map { item("\(name)\($0)", daysAgo: $1) }
+            library.subscribe(to: FoundFeed(url: URL(string: "https://\(name).example/feed")!, feed: ParsedFeed(title: name, items: items)), folder: "")
+        }
+        add("busy", (0..<10).map { Double($0) / 8 })
+        add("essays", [0, 4, 9, 15, 22])
+        add("new", [0.5])
+        #expect(LibraryCounts.make(in: container).slowFeeds == ["https://essays.example/feed", "https://new.example/feed"])
+    }
+
     // MARK: Tidying
 
     @Test func unsavedStoriesOfARemovedFeedGoAway() throws {
