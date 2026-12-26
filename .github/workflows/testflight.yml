@@ -177,8 +177,8 @@ jobs:
           </dict></plist>
           PLIST
           export_to() {
-            sed "s/DESTINATION/$1/" export.plist > "$1.plist"
-            xcodebuild -exportArchive -archivePath build/Horizon.xcarchive -exportOptionsPlist "$1.plist" -exportPath "out-$1" \
+            sed "s/DESTINATION/$1/" export.plist > "to-$1.plist"
+            xcodebuild -exportArchive -archivePath build/Horizon.xcarchive -exportOptionsPlist "to-$1.plist" -exportPath "out-$1" \
               -allowProvisioningUpdates -authenticationKeyPath "$KEY" \
               -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
           }
