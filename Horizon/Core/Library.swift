@@ -19,6 +19,8 @@ final class Library {
     var notice: Notice?
 
     @ObservationIgnored let context: ModelContext
+    /// Held on to here, because the context doesn't keep it alive.
+    @ObservationIgnored let container: ModelContainer
     /// The story on screen, which must not be tidied away.
     @ObservationIgnored var openStory: String?
     @ObservationIgnored var lastRefresh: Date?
@@ -31,7 +33,10 @@ final class Library {
     /// Saved stories already looked at for offline reading, this launch.
     @ObservationIgnored var keptOffline: Set<String> = []
 
-    init(context: ModelContext) { self.context = context }
+    init(container: ModelContainer) {
+        self.container = container
+        context = container.mainContext
+    }
 
     func save() { try? context.save() }
 
@@ -205,7 +210,7 @@ final class Library {
 
     func setMuted(_ words: [String]) {
         Mute.saved = words
-        let container = context.container
+        let container = container
         Task {
             await FeedWriter.make(container).applyMute(words)
             contentChanged()
@@ -222,7 +227,7 @@ final class Library {
 
     func updateCounts() {
         counting?.cancel()
-        let container = context.container
+        let container = container
         counting = Task {
             // Several changes often come at once.
             try? await Task.sleep(for: .milliseconds(80))

@@ -7,14 +7,14 @@ struct HorizonApp: App {
     @State private var library = Self.open()
 
     private static func open() -> Library? {
-        (try? ModelContainer(for: Feed.self, Article.self, Highlight.self)).map { Library(context: $0.mainContext) }
+        (try? ModelContainer(for: Feed.self, Article.self, Highlight.self)).map { Library(container: $0) }
     }
 
     var body: some Scene {
         let library = library
         WindowGroup {
             if let library {
-                RootView().environment(library).modelContainer(library.context.container)
+                RootView().environment(library).modelContainer(library.container)
             } else {
                 ContentUnavailableView {
                     Label("Horizon can’t open your stories", systemImage: "exclamationmark.triangle")

@@ -10,7 +10,7 @@ struct LibraryTests {
 
     init() throws {
         container = try ModelContainer(for: Feed.self, Article.self, Highlight.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-        library = Library(context: container.mainContext)
+        library = Library(container: container)
     }
 
     private func found(_ items: [ParsedItem]) -> FoundFeed {

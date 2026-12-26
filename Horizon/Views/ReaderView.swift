@@ -66,7 +66,7 @@ private struct ReaderScreen: View {
         StoryPager(uids: uids, index: $index) { uid in
             AnyView(ReaderPageView(uid: uid, scroll: scroll)
                 .environment(library)
-                .modelContainer(library.context.container))
+                .modelContainer(library.container))
         }
         .overlay(alignment: .bottom) { if !scroll.hidesButtons { fade } }
         .ignoresSafeArea()

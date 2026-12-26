@@ -22,7 +22,7 @@ extension Library {
 
     private func refreshFeeds() async {
         save()
-        let writer = await FeedWriter.make(context.container)
+        let writer = await FeedWriter.make(container)
         await writer.prepare(muted: Mute.saved)
 
         // Goes round again for feeds that were added while this was running.
