@@ -276,7 +276,7 @@ struct LibraryTests {
         #expect(article("Football tonight")?.isMuted == true && article("c")?.isMuted == false)
 
         let counts = LibraryCounts.make(in: container)
-        #expect(counts.unread == 2 && counts.perFeed[feed.url] == 2 && counts.slowFeeds == [feed.url])
+        #expect(counts.unread == 2 && counts.perFeed[feed.url] == 2 && counts.slowFeeds.isEmpty)
         await library.updateMuted()
         #expect(article("Football tonight")?.isMuted == false)
         #expect(LibraryCounts.make(in: container).unread == 3)
