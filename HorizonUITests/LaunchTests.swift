@@ -25,6 +25,16 @@ final class LaunchTests: XCTestCase {
             stay(app, seconds: 4, "showing \(folder)")
         }
 
+        // The compact layout, and back to pictures.
+        for layout in ["Compact", "Pictures"] {
+            app.buttons["View options"].firstMatch.tap()
+            let choice = app.buttons[layout].firstMatch
+            XCTAssertTrue(choice.waitForExistence(timeout: 10), "No \(layout) choice")
+            choice.tap()
+            stay(app, seconds: 5, "in the \(layout) layout")
+            XCTAssertTrue(app.tabBars.buttons["Today"].firstMatch.isHittable, "Nothing to tap in the \(layout) layout")
+        }
+
         // Opening a story loads the publisher's page behind the reader.
         app.collectionViews.cells.element(boundBy: 0).tap()
         XCTAssertTrue(app.buttons["Open page or sign in"].waitForExistence(timeout: 10), "The story didn't open")

@@ -94,6 +94,10 @@ jobs:
           shot 2-today 25 -starter YES
           shot 2b-today-shelves 14 -scrolls YES
           shot 3-compact 5 -todayStyle compact
+          # Look again later, to tell a slow start from a frozen one.
+          sleep 20
+          xcrun simctl io "$UDID" screenshot shots/3b-compact-later.png
+          ps -A -o %cpu,comm | grep '/Horizon$' | sed 's/^ */COMPACT cpu /' || echo "COMPACT not running"
           shot 4-feeds 5 -screen feeds
           # The top of this screen once came out blank, so look again later and after a second launch.
           sleep 6
