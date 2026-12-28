@@ -65,6 +65,9 @@ struct TodayView: View {
                 if !folders.isEmpty { folderBar(folders) }
             }
             .navigationTitle("Today")
+            // One title that stays put. A large one and a small one took turns, and
+            // flickered, while pulling to refresh.
+            .toolbarTitleDisplayMode(.inlineLarge)
             .navigationSubtitle(Text(day, format: .dateTime.weekday(.wide).day().month(.wide)))
             .navigationDestination(for: ReaderRoute.self) { ReaderView(route: $0).id($0) }
             .navigationDestination(for: StoryScope.self) { StoryListView(scope: $0, feeds: feeds) }
