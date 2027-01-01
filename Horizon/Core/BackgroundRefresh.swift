@@ -15,9 +15,15 @@ enum BackgroundRefresh {
 
     static func run(_ library: Library) async {
         schedule()
+        // Told as they arrive: iOS may stop the app before every feed has answered.
+        var sending: [Task<Void, Never>] = []
+        library.announce = { item in sending.append(Task { await notify(item) }) }
+        // Any that a refresh already under way has found.
+        if library.isRefreshing { library.news.forEach { library.announce?($0) } }
         await library.refreshAll()
-        for item in library.news { await notify(item) }
+        library.announce = nil
         library.news = []
+        for task in sending { await task.value }
     }
 
     private static func notify(_ news: Library.News) async {
@@ -43,6 +49,8 @@ enum BackgroundRefresh {
 final class Router {
     static let shared = Router()
     var story: String?
+    /// Goes up when a story is opened this way, so open sheets make room for it.
+    var opened = 0
 }
 
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
@@ -52,8 +60,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         return true
     }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        let uid = response.notification.request.content.userInfo["uid"] as? String
-        await MainActor.run { Router.shared.story = uid }
+    // On the main thread: answering from another one can crash.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        Router.shared.story = response.notification.request.content.userInfo["uid"] as? String
     }
 }

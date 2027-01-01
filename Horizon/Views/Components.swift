@@ -103,12 +103,15 @@ struct SourceLine: View {
 
 struct LargeStory: View {
     var article: Article
-    @State private var isBroken = false
+    @Environment(Library.self) private var library
+    /// The round of pictures in which this one failed.
+    @State private var brokenRound: Int?
+    private var isBroken: Bool { brokenRound == library.pictureRound }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let url = article.imageURL, !isBroken {
-                StoryImage(url: url, pixels: 1200) { isBroken = true }
+                StoryImage(url: url, pixels: 1200) { brokenRound = library.pictureRound }
                     .aspectRatio(1.55, contentMode: .fit)
                     .clipShape(.rect(cornerRadius: 26, style: .continuous))
             }
@@ -125,7 +128,10 @@ struct LargeStory: View {
 
 struct StoryRow: View {
     var article: Article
-    @State private var isBroken = false
+    @Environment(Library.self) private var library
+    /// The round of pictures in which this one failed.
+    @State private var brokenRound: Int?
+    private var isBroken: Bool { brokenRound == library.pictureRound }
 
     var body: some View {
         HStack(spacing: 14) {
@@ -137,7 +143,7 @@ struct StoryRow: View {
                     .lineLimit(4)
             }
             if let url = article.imageURL, !isBroken {
-                StoryImage(url: url, pixels: 400) { isBroken = true }
+                StoryImage(url: url, pixels: 400) { brokenRound = library.pictureRound }
                     .frame(width: 72, height: 72)
                     .clipShape(.rect(cornerRadius: 14, style: .continuous))
             }
@@ -169,13 +175,16 @@ struct CompactRow: View {
 /// A story in a row that scrolls sideways.
 struct StoryCard: View {
     var article: Article
-    @State private var isBroken = false
+    @Environment(Library.self) private var library
+    /// The round of pictures in which this one failed.
+    @State private var brokenRound: Int?
+    private var isBroken: Bool { brokenRound == library.pictureRound }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Group {
                 if let url = article.imageURL, !isBroken {
-                    StoryImage(url: url, pixels: 700) { isBroken = true }
+                    StoryImage(url: url, pixels: 700) { brokenRound = library.pictureRound }
                 } else {
                     Color(.secondarySystemFill)
                         .overlay { FeedMark(title: article.feedTitle, url: article.feedURL, size: 52) }

@@ -1,4 +1,3 @@
-import CryptoKit
 import UIKit
 import WebKit
 
@@ -18,22 +17,18 @@ enum SavedPictures {
 
     private static func file(_ name: String) -> URL { folder.appending(path: name) }
 
-    private static func name(_ address: String) -> String {
-        SHA256.hash(data: Data(address.utf8)).map { String(format: "%02x", $0) }.joined()
-    }
-
     /// The address that shows the stored copy, if there is one.
     static func stored(_ address: String) -> String? {
-        let name = Self.name(address)
+        let name = address.fileName
         return FileManager.default.fileExists(atPath: file(name).path) ? "\(scheme)://saved/\(name)" : nil
     }
 
-    static func data(for address: String) -> Data? { try? Data(contentsOf: file(name(address))) }
+    static func data(for address: String) -> Data? { try? Data(contentsOf: file(address.fileName)) }
 
     static func keep(_ addresses: [String]) async {
         for address in addresses where stored(address) == nil {
             guard let url = URL(string: address) else { continue }
-            let file = Self.file(name(address))
+            let file = Self.file(address.fileName)
             await Task.detached(priority: .utility) {
                 guard let data = await ImageStore.download(url), let image = ImageStore.shrink(data, to: 1400) else { return }
                 try? ImageStore.encode(image)?.write(to: file, options: .atomic)
@@ -42,13 +37,13 @@ enum SavedPictures {
     }
 
     static func remove(_ addresses: [String]) {
-        for address in addresses { try? FileManager.default.removeItem(at: file(name(address))) }
+        for address in addresses { try? FileManager.default.removeItem(at: file(address.fileName)) }
     }
 
     /// Hands stored pictures to the reader's web view.
     final class Handler: NSObject, WKURLSchemeHandler {
         func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
-            guard let url = task.request.url, let data = try? Data(contentsOf: SavedPictures.file(url.lastPathComponent)) else {
+            guard let url = task.request.url, let data = try? Data(contentsOf: Self.file(for: url)) else {
                 return task.didFailWithError(URLError(.fileDoesNotExist))
             }
             let type = data.first == 0x89 ? "image/png" : "image/jpeg"
@@ -58,5 +53,9 @@ enum SavedPictures {
         }
 
         func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {}
+
+        private static func file(for url: URL) -> URL {
+            url.host() == "cache" ? ImageStore.directory.appending(path: url.lastPathComponent) : SavedPictures.file(url.lastPathComponent)
+        }
     }
 }

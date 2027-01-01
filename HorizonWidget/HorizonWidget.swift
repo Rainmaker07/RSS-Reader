@@ -89,7 +89,7 @@ struct StoriesView: View {
                 Link(destination: StoryAddress.url(uid: story.id)) {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 5) {
-                            LetterMark(title: story.feedTitle, url: story.feedURL, size: 14)
+                            SiteMark(story: story, size: 14)
                             Text(story.feedTitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                         }
                         Text(story.title).font(.footnote.weight(.semibold)).lineLimit(2)
@@ -102,13 +102,29 @@ struct StoriesView: View {
     }
 }
 
+/// The site's own icon, or its letter.
+private struct SiteMark: View {
+    var story: WidgetContent.Story
+    var size: CGFloat
+
+    var body: some View {
+        if let icon = story.icon.flatMap(UIImage.init(data:)) {
+            Image(uiImage: icon).resizable().widgetAccentedRenderingMode(.fullColor).scaledToFill()
+                .frame(width: size, height: size)
+                .clipShape(.rect(cornerRadius: size * 0.28, style: .continuous))
+        } else {
+            LetterMark(title: story.feedTitle, url: story.feedURL, size: size)
+        }
+    }
+}
+
 private struct LeadStory: View {
     var story: WidgetContent.Story
 
     var body: some View {
         let picture = story.picture.flatMap(UIImage.init(data:))
         VStack(alignment: .leading, spacing: 3) {
-            if picture == nil { LetterMark(title: story.feedTitle, url: story.feedURL, size: 28) }
+            if picture == nil { SiteMark(story: story, size: 28) }
             Spacer(minLength: 0)
             Text(story.feedTitle).font(.caption2.weight(.semibold)).lineLimit(1).opacity(0.85)
             Text(story.title).font(.system(.subheadline, design: .serif, weight: .semibold)).lineLimit(4)

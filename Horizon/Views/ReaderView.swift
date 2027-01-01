@@ -84,12 +84,18 @@ private struct ReaderScreen: View {
         .onDisappear {
             rememberPlaces()
             library.openStory = nil
+            // So the widget stops showing what has just been read.
+            Task { await WidgetFeed.publish(library) }
         }
         .onAppear {
             library.openStory = uid
             #if DEBUG
             if Demo.showText { showsText = true }
             #endif
+        }
+        .onChange(of: Router.shared.opened) {
+            showsText = false
+            signIn = nil
         }
         .sheet(isPresented: $showsText) {
             TextOptionsView(theme: $theme, font: $font, size: $size)
@@ -177,7 +183,7 @@ private struct ReaderScreen: View {
         guard showsFull, let article, article.uid == uid else { return }
         let uid = article.uid
         hasFailed = false
-        isLoading = again || article.fullHTML == nil && !library.nothingMore.contains(uid)
+        isLoading = again || article.fullHTML == nil && !library.isSettled(article)
         let result = await library.loadFullText(for: article, again: again)
         // Someone may have moved on to another story by now.
         guard uid == self.uid, !Task.isCancelled else { return }
@@ -262,7 +268,7 @@ private struct ReaderPageView: View {
             story: article.uid,
             version: full ? article.fullHTML?.utf8.count ?? 0 : 0,
             css: ReaderPage.css(theme: theme, font: font, size: size),
-            html: { ReaderPage.html(for: article, css: $0, full: full) },
+            content: { ReaderPage.story(article, full: full) },
             base: article.linkURL,
             hasHero: article.leadImage(full: full) != nil,
             place: { article.place },
@@ -282,6 +288,10 @@ private struct ReaderPageView: View {
         .ignoresSafeArea()
         .fullScreenCover(item: $link) { SafariView(link: $0).ignoresSafeArea() }
         .sheet(item: $chosen) { HighlightView(highlight: $0) }
+        .onChange(of: Router.shared.opened) {
+            link = nil
+            chosen = nil
+        }
     }
 
     private func open(_ url: URL) {

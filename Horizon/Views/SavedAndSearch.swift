@@ -33,6 +33,7 @@ struct SavedView: View {
                 .padding(.vertical, 6)
             }
             .navigationTitle("Saved")
+            .toolbarTitleDisplayMode(.inline)
             .navigationDestination(for: ReaderRoute.self) { ReaderView(route: $0) }
             .toolbar {
                 if part == .highlights, !highlights.isEmpty {
@@ -48,8 +49,11 @@ private struct HighlightList: View {
     @Environment(Library.self) private var library
 
     var body: some View {
-        List(highlights) { highlight in
-            NavigationLink(value: ReaderRoute(uids: [highlight.articleUID], index: 0)) {
+        // The highlighted stories, each once, to move between.
+        var seen = Set<String>()
+        let uids = highlights.map(\.articleUID).filter { seen.insert($0).inserted }
+        return List(highlights) { highlight in
+            NavigationLink(value: ReaderRoute(uids: uids, index: uids.firstIndex(of: highlight.articleUID) ?? 0)) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(highlight.quote).font(.system(.body, design: .serif)).lineLimit(8)
                         .padding(.leading, 12)
@@ -127,6 +131,7 @@ struct SearchView: View {
         NavigationStack {
             SearchResults(query: query)
                 .navigationTitle("Search")
+                .toolbarTitleDisplayMode(.inline)
                 .navigationDestination(for: ReaderRoute.self) { ReaderView(route: $0) }
         }
         .searchable(text: $text, prompt: "Search your stories")

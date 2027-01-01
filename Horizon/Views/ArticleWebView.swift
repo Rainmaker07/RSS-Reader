@@ -4,6 +4,8 @@ import WebKit
 /// Shows a story's text. Nothing in it can run; the small scripts here are Horizon's own.
 struct ArticleWebView: UIViewRepresentable {
     static let markScheme = "horizon-mark"
+    /// Shared by every page, so a picture is only fetched once. Nothing is kept on the iPhone.
+    private static let pictures = WKWebsiteDataStore.nonPersistent()
 
     struct Mark: Equatable {
         var key: String
@@ -15,7 +17,7 @@ struct ArticleWebView: UIViewRepresentable {
     /// Changes when the full story replaces the feed's text.
     var version: Int
     var css: String
-    var html: (String) -> String
+    var content: () -> ReaderPage.Story
     var base: URL?
     var hasHero: Bool
     /// The paragraph to carry on from.
@@ -29,7 +31,7 @@ struct ArticleWebView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
+        config.websiteDataStore = Self.pictures
         config.defaultWebpagePreferences.allowsContentJavaScript = false
         config.setURLSchemeHandler(SavedPictures.Handler(), forURLScheme: SavedPictures.scheme)
         let view = SelectableWebView(frame: .zero, configuration: config)
@@ -49,7 +51,7 @@ struct ArticleWebView: UIViewRepresentable {
         c.onHighlight = onHighlight
         // Lead pictures run up behind the glass buttons.
         view.scrollView.contentInsetAdjustmentBehavior = hasHero ? .never : .always
-        c.html = html
+        c.content = content
         c.base = base
         c.savedPlace = place
         let hasNewMarks = c.marks != marks
@@ -74,7 +76,8 @@ struct ArticleWebView: UIViewRepresentable {
         var story = ""
         var version = 0
         var css = ""
-        var html: (String) -> String = { _ in "" }
+        var content: (() -> ReaderPage.Story)?
+        private var building: Task<Void, Never>?
         var base: URL?
         var marks: [Mark] = []
         var savedPlace: () -> Int = { 0 }
@@ -94,7 +97,16 @@ struct ArticleWebView: UIViewRepresentable {
             let area = view.scrollView
             offset = keepPlace ? area.contentOffset.y + area.adjustedContentInset.top : 0
             isLoading = true
-            view.loadHTMLString(html(css), baseURL: base)
+            guard let story = content?() else { return }
+            let css = css
+            building?.cancel()
+            building = Task { [weak self, weak view] in
+                let html = await Task.detached(priority: .userInitiated) { ReaderPage.html(story, css: css) }.value
+                guard !Task.isCancelled, let self, let view else { return }
+                // The page before may have finished while this one was being made.
+                isLoading = true
+                view.loadHTMLString(html, baseURL: story.base)
+            }
         }
 
         // MARK: Scrolling

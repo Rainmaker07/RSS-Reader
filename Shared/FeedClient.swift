@@ -72,12 +72,20 @@ enum FeedClient {
                 candidates.append(guess)
             }
         }
-        for candidate in candidates.prefix(10) {
-            try Task.checkCancellation()
-            if let (data, response) = try? await get(URLRequest(url: candidate)),
-               let feed = FeedParser.parse(data, url: response.url ?? candidate) {
+        // All at once, or a site without a feed would take minutes to say so. Plain tasks,
+        // not a task group, which crashed on iOS 27.2.
+        let tries = candidates.prefix(10).map { candidate in
+            Task { () -> FoundFeed? in
+                guard let (data, response) = try? await get(URLRequest(url: candidate)),
+                      let feed = FeedParser.parse(data, url: response.url ?? candidate) else { return nil }
                 return FoundFeed(url: candidate, feed: feed)
             }
+        }
+        defer { tries.forEach { $0.cancel() } }
+        // Still the first in line that works, not the first to answer.
+        for attempt in tries {
+            try Task.checkCancellation()
+            if let found = await attempt.value { return found }
         }
         throw FeedError.noFeed
     }

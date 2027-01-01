@@ -21,10 +21,27 @@ enum WidgetFeed {
             if let url = pick.image, let image = await ImageStore.shared.image(for: url, pixels: 400) {
                 picture = image.jpegData(compressionQuality: 0.6)
             }
-            stories.append(.init(id: pick.uid, title: pick.title, feedTitle: pick.feed, feedURL: pick.url, picture: picture))
+            let icon = FeedIcons.shared.image(for: pick.url)?.pngData()
+            stories.append(.init(id: pick.uid, title: pick.title, feedTitle: pick.feed, feedURL: pick.url, picture: picture, icon: icon))
         }
         let content = WidgetContent(stories: stories)
         guard content != SharedStore.read(WidgetContent.self, .widget) else { return }
         if SharedStore.write(content, .widget) { WidgetCenter.shared.reloadAllTimelines() }
+    }
+}
+
+/// A few more seconds to finish in after leaving the app.
+@MainActor
+final class BackgroundTime {
+    private var id = UIBackgroundTaskIdentifier.invalid
+
+    init() {
+        id = UIApplication.shared.beginBackgroundTask { [weak self] in MainActor.assumeIsolated { self?.end() } }
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
     }
 }

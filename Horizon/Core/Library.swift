@@ -22,6 +22,8 @@ final class Library {
     }
 
     var isRefreshing = false
+    /// Goes up after each refresh, so pictures that failed are tried again.
+    private(set) var pictureRound = 0
     private(set) var counts = LibraryCounts()
     var notice: Notice?
 
@@ -33,6 +35,10 @@ final class Library {
     @ObservationIgnored var lastRefresh: Date?
     @ObservationIgnored var refreshing: Task<Void, Never>?
     @ObservationIgnored var news: [News] = []
+    /// Set during a background refresh, to tell of new stories as soon as they're stored.
+    @ObservationIgnored var announce: (@MainActor (News) -> Void)?
+    /// The last hidden page load in line, so they happen one at a time.
+    @ObservationIgnored var quietQueue: Task<Void, Never>?
     @ObservationIgnored private var counting: Task<Void, Never>?
     /// Stories whose page had nothing more than the feed, this launch.
     @ObservationIgnored var nothingMore: Set<String> = []
@@ -126,9 +132,15 @@ final class Library {
         save()
     }
 
+    func retryPictures() { pictureRound += 1 }
+
     /// Saved and highlighted stories outlive the feed they came from.
     func unsubscribe(_ feed: Feed) {
-        for article in feed.articles ?? [] where article.isKept { article.feed = nil }
+        for article in feed.articles ?? [] where article.isKept {
+            article.feed = nil
+            // Still under Saved, but no longer news.
+            article.set(\.isRead, to: true)
+        }
         save()
         context.delete(feed)
         save()
@@ -153,6 +165,7 @@ final class Library {
         guard !unread.isEmpty else { return }
         let uids = withCopies(unread).filter { !$0.isRead }.map(\.uid)
         markRead(unread)
+        Task { await WidgetFeed.publish(self) }
         let count = unread.oncePerStory.count
         notice = Notice(text: "\(count) \(count == 1 ? "story" : "stories") marked as read") { [weak self] in
             guard let self else { return }
@@ -184,14 +197,23 @@ final class Library {
     func tidy(_ expired: [String]) {
         let filter = #Predicate<Article> { expired.contains($0.uid) || $0.feed == nil }
         for article in (try? context.fetch(FetchDescriptor<Article>.list(filter))) ?? []
-        where !article.isKept && article.uid != openStory {
-            context.delete(article)
+        where article.uid != openStory {
+            if !article.isKept {
+                context.delete(article)
+            } else if article.feed == nil {
+                article.set(\.isRead, to: true)
+            }
         }
     }
 
     // MARK: Highlights
 
     func highlight(_ article: Article, quote: String, occurrence: Int) {
+        let uid = article.uid
+        let same = FetchDescriptor<Highlight>(predicate: #Predicate {
+            $0.articleUID == uid && $0.quote == quote && $0.occurrence == occurrence
+        })
+        guard (try? context.fetchCount(same)) == 0 else { return }
         context.insert(Highlight(article: article, quote: quote, occurrence: occurrence))
         article.set(\.hasHighlights, to: true)
         save()

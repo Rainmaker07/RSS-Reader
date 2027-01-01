@@ -52,7 +52,7 @@ extension Library {
                         batch.replies.append((job.key, reply, plan))
                         // Someone who just added feeds is waiting for them. Otherwise slow
                         // sites shouldn't hold up the rest for long.
-                        if job.isFirst || ContinuousClock.now - batch.started > .seconds(6) { store(batch) }
+                        if job.isFirst || announce != nil || ContinuousClock.now - batch.started > .seconds(6) { store(batch) }
                     }
                     return reached
                 }
@@ -65,7 +65,10 @@ extension Library {
 
         store(batch)
         // Offline, so try again next time the app opens instead of waiting.
-        if reachedAny { lastRefresh = .now }
+        if reachedAny {
+            lastRefresh = .now
+            retryPictures()
+        }
         contentChanged()
         keepSavedStoriesOffline()
         await WidgetFeed.publish(self)
@@ -92,7 +95,9 @@ extension Library {
                 feed.lastModified = lastModified
             }
             if feed.notifies, feed.lastRefreshed != nil, let new = added[key], let first = new.max(by: { $0.published < $1.published }) {
-                news.append(News(feedTitle: feed.title, titles: new.map(\.title), firstUID: first.uid))
+                let item = News(feedTitle: feed.title, titles: new.map(\.title), firstUID: first.uid)
+                news.append(item)
+                announce?(item)
             }
             feed.lastError = nil
             feed.lastRefreshed = .now

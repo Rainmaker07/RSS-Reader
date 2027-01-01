@@ -64,6 +64,7 @@ struct FeedsView: View {
             .listStyle(.insetGrouped)
             .refreshable { await library.refreshAll() }
             .navigationTitle("Feeds")
+            .toolbarTitleDisplayMode(.inline)
             .navigationDestination(for: StoryScope.self) { StoryListView(scope: $0, feeds: feeds) }
             .navigationDestination(for: ReaderRoute.self) { ReaderView(route: $0) }
             .toolbar {
@@ -79,6 +80,11 @@ struct FeedsView: View {
         .sheet(isPresented: $isAdding) { AddFeedView() }
         .sheet(isPresented: $showsSettings) { SettingsView() }
         .sheet(item: $moving) { MoveFeedView(feed: $0) }
+        .onChange(of: Router.shared.opened) {
+            isAdding = false
+            showsSettings = false
+            moving = nil
+        }
         .alert("Rename feed", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name", text: $newName)
             Button("Cancel", role: .cancel) {}
@@ -193,22 +199,30 @@ struct StoryListView: View {
     init(scope: StoryScope, feeds: [Feed]) {
         self.scope = scope
         self.feeds = feeds
-        var stories: FetchDescriptor<Article>
-        switch scope {
-        case .unread:
-            stories = .list(#Predicate { !$0.isRead && !$0.isMuted })
-        case .longReads:
-            let words = Article.longReadWords
-            stories = .list(#Predicate { !$0.isRead && !$0.isMuted && ($0.words >= words || $0.fullWords >= words) })
-        case .feed(let url):
-            stories = .list(#Predicate { $0.feedURL == url && !$0.isMuted })
-        case .folder(let name):
-            let urls = Array(feeds.addresses(inFolder: name))
-            stories = .list(#Predicate { urls.contains($0.feedURL) && !$0.isMuted })
-        }
+        var stories = Self.stories(scope, feeds)
         // More than anyone scrolls through. The rest is still found by Search.
         stories.fetchLimit = 600
         _articles = Query(stories)
+    }
+
+    private static func stories(_ scope: StoryScope, _ feeds: [Feed]) -> FetchDescriptor<Article> {
+        switch scope {
+        case .unread:
+            return .list(#Predicate { !$0.isRead && !$0.isMuted })
+        case .longReads:
+            let words = Article.longReadWords
+            return .list(#Predicate { !$0.isRead && !$0.isMuted && ($0.words >= words || $0.fullWords >= words) })
+        case .feed(let url):
+            return .list(#Predicate { $0.feedURL == url && !$0.isMuted })
+        case .folder(let name):
+            let urls = Array(feeds.addresses(inFolder: name))
+            return .list(#Predicate { urls.contains($0.feedURL) && !$0.isMuted })
+        }
+    }
+
+    /// Everything here, including what is further down than the list goes.
+    private func markAll() {
+        library.markAllRead((try? library.context.fetch(Self.stories(scope, feeds))) ?? [])
     }
 
     private var title: String {
@@ -233,7 +247,7 @@ struct StoryListView: View {
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            Button("Mark all as read", systemImage: "checkmark") { library.markAllRead(stories) }
+            Button("Mark all as read", systemImage: "checkmark") { markAll() }
                 .disabled(!stories.contains { !$0.isRead })
         }
     }

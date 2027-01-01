@@ -6,6 +6,8 @@ struct TodayPage {
     struct Shelf: Identifiable {
         var folder: String
         var stories: [Article]
+        /// How many more the folder holds than the row shows.
+        var hidden = 0
         var id: String { folder }
     }
 
@@ -47,7 +49,8 @@ struct TodayPage {
                 let mixed = (left[name] ?? []).capped(perFeed: 3)
                 // One busy feed alone may fill its own shelf.
                 let stories = mixed.shown.count < 6 ? left[name] ?? [] : mixed.shown
-                return Shelf(folder: name, stories: Array(stories.prefix(8)))
+                let row = Array(stories.prefix(8))
+                return Shelf(folder: name, stories: row, hidden: (left[name]?.count ?? 0) - row.count)
             }
         } else {
             let (shown, hidden) = isWhole && names.count > 1 ? rest.capped(perFeed: 8) : (rest, [:])

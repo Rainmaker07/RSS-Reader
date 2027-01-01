@@ -426,6 +426,7 @@ struct LibraryTests {
         #expect(page.today.filter { $0.feedURL == "bbc" }.count == 2)
         #expect(page.worthYourTime.count == 2)
         #expect(page.shelves.map(\.folder) == ["News"] && page.shelves[0].stories.count == 8)
+        #expect(page.shelves[0].hidden > 0)
         #expect(Set(page.uids).count == page.uids.count)
 
         let compact = TodayPage(stories: stories, older: [], day: day, folders: folders, hasPictures: false, isWhole: true)
@@ -433,6 +434,27 @@ struct LibraryTests {
         #expect(compact.more.map(\.count) == [12])
         let one = TodayPage(stories: stories, older: older, day: day, folders: folders, hasPictures: true, isWhole: false)
         #expect(one.uids.count == stories.count && one.worthYourTime.isEmpty)
+    }
+
+    @Test func remembersPagesWithNothingMore() throws {
+        library.subscribe(to: found([item("a")]), folder: "")
+        let a = try #require(article("a"))
+        library.apply(FullArticle(html: "<p>Subscribe</p>", words: 20), to: a)
+        #expect(a.fullVersion == FullText.version && library.isSettled(a))
+        // Signing in may open it up.
+        library.lookAgain()
+        #expect(a.fullVersion == 0 && !library.isSettled(a))
+    }
+
+    @Test func highlightingTwiceAndRemovedFeeds() throws {
+        let feed = library.subscribe(to: found([item("a")]), folder: "")
+        let a = try #require(article("a"))
+        library.highlight(a, quote: "Hello", occurrence: 0)
+        library.highlight(a, quote: "Hello", occurrence: 0)
+        #expect(try library.context.fetchCount(FetchDescriptor<Highlight>()) == 1)
+        library.unsubscribe(feed)
+        #expect(a.isRead && a.feed == nil)
+        #expect(LibraryCounts.make(in: container).unread == 0)
     }
 
     // MARK: Other apps

@@ -62,7 +62,10 @@ struct RootView: View {
             case .background:
                 BackgroundRefresh.schedule()
                 library.save()
+                // Without this iOS may suspend the app before the widget has its pictures.
+                let time = BackgroundTime()
                 await WidgetFeed.publish(library)
+                time.end()
             default:
                 break
             }
@@ -77,12 +80,23 @@ struct RootView: View {
             guard let uid else { return }
             Router.shared.story = nil
             guard library.article(uid) != nil else { return }
+            Router.shared.opened += 1
             section = .today
-            todayPath = NavigationPath([ReaderRoute(uids: [uid], index: 0)])
+            todayPath = NavigationPath([route(to: uid)])
         }
         #if DEBUG
         .task { await Demo.prepare(library) { section = $0 } }
         #endif
+    }
+
+    /// The story among the recent ones, so there's somewhere to go next.
+    private func route(to uid: String) -> ReaderRoute {
+        let since = day.addingTimeInterval(-2 * 86_400)
+        var recent = FetchDescriptor<Article>.list(#Predicate<Article> { $0.published >= since && !$0.isMuted })
+        recent.fetchLimit = 200
+        var uids = ((try? library.context.fetch(recent)) ?? []).oncePerStory.map(\.uid)
+        if !uids.contains(uid) { uids.insert(uid, at: 0) }
+        return ReaderRoute(uids: uids, index: uids.firstIndex(of: uid) ?? 0)
     }
 }
 

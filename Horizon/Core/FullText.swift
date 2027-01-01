@@ -93,6 +93,13 @@ final class PageLoader: NSObject, WKNavigationDelegate {
         return parts.count == 2 ? parts.joined(separator: "\n") : nil
     }()
 
+    /// Nobody sees this page, and only the addresses of its pictures are needed.
+    private static let textOnly = Task { @MainActor () -> WKContentRuleList? in
+        let rules = #"[{"trigger":{"url-filter":".*","resource-type":["image","media","font"]},"action":{"type":"block"}}]"#
+        return try? await WKContentRuleListStore.default()?
+            .compileContentRuleList(forIdentifier: "text-only", encodedContentRuleList: rules)
+    }
+
     override init() {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
@@ -115,6 +122,7 @@ final class PageLoader: NSObject, WKNavigationDelegate {
     private static func attempt(feed: String, title: String, load: (WKWebView) -> Void) async -> FullArticle? {
         for patience in [Duration.seconds(12), .seconds(25)] {
             let loader = PageLoader()
+            if let rules = await textOnly.value { loader.view.configuration.userContentController.add(rules) }
             load(loader.view)
             let article = await loader.read(feed: feed, title: title, patience: patience)
             if article != nil || !loader.isStuck { return article }

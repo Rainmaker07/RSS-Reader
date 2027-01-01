@@ -106,24 +106,57 @@ enum ReaderPage {
         """
     }
 
+    /// What the page is made from, so it can be put together away from the main thread.
+    struct Story: Sendable {
+        var title: String
+        var feedTitle: String
+        var author: String?
+        var published: Date
+        var minutes: Int?
+        var body: String
+        var isFull: Bool
+        var image: String?
+        var base: URL?
+        var isSaved: Bool
+    }
+
+    @MainActor
+    static func story(_ article: Article, full: Bool) -> Story {
+        let fullHTML = full ? article.fullHTML : nil
+        return Story(title: article.title, feedTitle: article.feedTitle, author: article.author, published: article.published,
+                     minutes: article.minutes, body: fullHTML ?? article.html, isFull: fullHTML != nil,
+                     image: article.leadImage(full: fullHTML != nil), base: article.linkURL, isSaved: article.isSaved)
+    }
+
     @MainActor
     static func html(for article: Article, css: String, full: Bool = false) -> String {
-        let fullHTML = full ? article.fullHTML : nil
-        var body = HTMLText.replace(fullHTML ?? article.html, #"(?is)<(script|style|form|object)\b.*?</\1\s*>"#, "")
+        html(story(article, full: full), css: css)
+    }
+
+    static func html(_ article: Story, css: String) -> String {
+        var body = HTMLText.replace(article.body, #"(?is)<(script|style|form|object)\b.*?</\1\s*>"#, "")
         body = HTMLText.replace(body, #"(?is)<button\b.*?</button\s*>|</?(?:meta|base|link|input)\b[^>]*>"#, "")
         // Colours and sizes meant for the publisher's page can be unreadable on ours.
         body = HTMLText.replace(body, #"(?i)(<[a-z][^>]*?)\sstyle\s*=\s*(?:"[^"]*"|'[^']*')"#, "$1")
-        body = videoLinks(removeOpeningHeadline(from: fullHTML == nil ? removeOpeningMenus(from: body) : body))
+        body = videoLinks(removeOpeningHeadline(from: article.isFull ? body : removeOpeningMenus(from: body)))
+        if article.title.hasPrefix("APOD") {
+            body = HTMLText.replace(body, #"(?i)<(p|div|h[2-6])\b[^>]*>(?:\s|<[^/][^>]*>)*(?:APOD|Astronomy Picture of the Day)(?:\s|</(?!\1\b)[^>]*>)*</\1\s*>"#, "")
+        }
         var hero = ""
-        if let image = article.leadImage(full: fullHTML != nil) {
+        if let image = article.image {
             hero = "<img class=\"hero\" alt=\"\" src=\"\(HTMLText.escape(image))\">"
-            body = removeImage(image, from: body, base: article.linkURL)
+            body = removeImage(image, from: body, base: article.base)
             // A page often repeats the lead picture at another size, under another address.
-            if fullHTML != nil { body = removeOpeningImage(from: body) }
+            if article.isFull { body = removeOpeningImage(from: body) }
         }
         if article.isSaved {
-            hero = useStoredPictures(in: hero, base: article.linkURL)
-            body = useStoredPictures(in: body, base: article.linkURL)
+            hero = useStoredPictures(in: hero, base: article.base)
+            body = useStoredPictures(in: body, base: article.base)
+        }
+        // A list may already have this picture, which also shows it without a connection.
+        if !hero.contains(SavedPictures.scheme), let url = article.image.flatMap({ URL(string: $0) }),
+           let name = ImageStore.storedName(url, pixels: 1200) {
+            hero = "<img class=\"hero\" alt=\"\" src=\"\(SavedPictures.scheme)://cache/\(name)\">"
         }
         let date = article.published.formatted(date: .abbreviated, time: .shortened)
         let by = article.author.map { "<p class=\"by\">\(HTMLText.escape($0)), \(date)</p>" } ?? "<p class=\"by\">\(date)</p>"

@@ -36,9 +36,11 @@ struct TodayView: View {
     private var folder: String { feeds.contains { $0.folder == chosenFolder } ? chosenFolder : "" }
 
     private var inFolder: [Article] {
-        guard !folder.isEmpty else { return articles }
+        // Saved stories of a removed feed stay under Saved only.
+        let current = articles.filter { $0.feed != nil }
+        guard !folder.isEmpty else { return current }
         let urls = feeds.addresses(inFolder: folder)
-        return articles.filter { urls.contains($0.feedURL) }
+        return current.filter { urls.contains($0.feedURL) }
     }
 
     private var page: TodayPage {
@@ -104,18 +106,19 @@ struct TodayView: View {
                 }
                 rows(page.today, route)
                 if !page.worthYourTime.isEmpty {
-                    shelf(page.worthYourTime, route) {
+                    shelf(page.worthYourTime, route, title: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Worth your time").font(.title3.bold())
                             Text("From feeds that post less often").font(.subheadline).foregroundStyle(.secondary)
                         }
                         .accessibilityElement(children: .combine)
                         .accessibilityAddTraits(.isHeader)
-                    }
+                    })
                     .id("worth")
                 }
                 ForEach(page.shelves) { shelf in
-                    self.shelf(shelf.stories, route) { shelfTitle(shelf.folder) }
+                    self.shelf(shelf.stories, route, hidden: shelf.hidden,
+                               showAll: { path.append(StoryScope.folder(shelf.folder)) }, title: { shelfTitle(shelf.folder) })
                 }
                 if !page.yesterday.isEmpty {
                     Text("Yesterday").font(.title3.bold()).padding(.top, 14)
@@ -167,8 +170,8 @@ struct TodayView: View {
         }
     }
 
-    private func shelf(_ stories: [Article], _ route: @escaping (Article) -> ReaderRoute,
-                       @ViewBuilder title: () -> some View) -> some View {
+    private func shelf(_ stories: [Article], _ route: @escaping (Article) -> ReaderRoute, hidden: Int = 0,
+                       showAll: @escaping () -> Void = {}, @ViewBuilder title: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             title().padding(.horizontal, 20)
             ScrollView(.horizontal) {
@@ -178,6 +181,18 @@ struct TodayView: View {
                         Button { path.append(route(article)) } label: { StoryCard(article: article) }
                             .buttonStyle(.plain)
                             .storyMenu(article)
+                    }
+                    if hidden > 0 {
+                        Button(action: showAll) {
+                            VStack(spacing: 8) {
+                                Image(systemName: "arrow.right.circle").font(.largeTitle)
+                                Text("\(hidden) more").font(.subheadline.weight(.semibold))
+                            }
+                            .frame(width: 120, height: 132)
+                            .background(Color(.secondarySystemFill), in: .rect(cornerRadius: 20, style: .continuous))
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
                 .scrollTargetLayout()
@@ -251,7 +266,8 @@ struct TodayView: View {
                 Label("Compact", systemImage: "list.bullet").tag(TodayStyle.compact)
             }
             Toggle("Unread only", systemImage: "circle.fill", isOn: $unreadOnly)
-            Button("Mark all as read", systemImage: "checkmark") { library.markAllRead(inFolder) }
+            // "Worth your time" too, which is only there when no folder is chosen.
+            Button("Mark all as read", systemImage: "checkmark") { library.markAllRead(inFolder + (folder.isEmpty ? older : [])) }
         }
     }
 }
@@ -317,5 +333,6 @@ struct WelcomeView: View {
             .padding(.bottom, 12)
         }
         .sheet(isPresented: $isAdding) { AddFeedView() }
+        .onChange(of: Router.shared.opened) { isAdding = false }
     }
 }

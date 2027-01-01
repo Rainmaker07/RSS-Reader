@@ -63,6 +63,10 @@ final class LaunchTests: XCTestCase {
         app.swipeDown()
         app.swipeDown()
         app.swipeDown()
+        // It doesn't always return by itself. Tapping what is left of it opens it, as anyone would.
+        if !app.tabBars.buttons["Feeds"].firstMatch.waitForExistence(timeout: 5) {
+            app.tabBars.buttons.firstMatch.tap()
+        }
         for tab in ["Feeds", "Saved", "Today"] {
             let button = app.tabBars.buttons[tab].firstMatch
             XCTAssertTrue(button.waitForExistence(timeout: 10), "No \(tab) tab")

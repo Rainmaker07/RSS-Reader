@@ -11,11 +11,19 @@ actor ImageStore {
     private let folder: URL
 
     init() {
-        folder = URL.cachesDirectory.appending(path: "Pictures")
+        folder = Self.directory
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         memory.totalCostLimit = 80_000_000
         let folder = folder
         Task.detached(priority: .background) { Self.removeOldFiles(in: folder) }
+    }
+
+    static let directory = URL.cachesDirectory.appending(path: "Pictures")
+
+    /// The name of the file a list has already stored this picture in, if it has.
+    nonisolated static func storedName(_ url: URL, pixels: Int) -> String? {
+        let file = name(url, pixels).fileName
+        return FileManager.default.fileExists(atPath: directory.appending(path: file).path) ? file : nil
     }
 
     /// A picture that is ready to draw right now.
@@ -31,8 +39,7 @@ actor ImageStore {
         if let task = inFlight[key] { return await task.value }
         let folder = folder
         let task = Task.detached(priority: .utility) { () -> UIImage? in
-            let digest = SHA256.hash(data: Data(key.utf8))
-            let file = folder.appending(path: digest.map { String(format: "%02x", $0) }.joined())
+            let file = folder.appending(path: key.fileName)
             if let data = try? Data(contentsOf: file), let image = UIImage(data: data) {
                 // Decoded here, so scrolling doesn't have to.
                 return image.preparingForDisplay() ?? image
@@ -87,4 +94,9 @@ actor ImageStore {
               ] as CFDictionary) else { return nil }
         return UIImage(cgImage: image)
     }
+}
+
+extension String {
+    /// A file name that stands for this text.
+    var fileName: String { SHA256.hash(data: Data(utf8)).map { String(format: "%02x", $0) }.joined() }
 }

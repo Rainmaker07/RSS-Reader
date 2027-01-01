@@ -44,6 +44,7 @@ struct WidgetContent: Codable, Equatable {
         var feedTitle: String
         var feedURL: String
         var picture: Data?
+        var icon: Data?
     }
     var stories: [Story]
 }

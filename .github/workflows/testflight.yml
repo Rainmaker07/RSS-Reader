@@ -8,6 +8,8 @@ on:
 
 permissions:
   contents: read
+  # To see how the iOS 26 tests ended before uploading.
+  actions: read
 
 concurrency:
   group: testflight-${{ github.ref }}
@@ -25,7 +27,7 @@ jobs:
         # The Intel pool avoids the shortage of Apple silicon runners.
         runner: [macos-26-intel, xcode-27]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - name: Pick a simulator
@@ -125,6 +127,21 @@ jobs:
           name: screenshots-${{ matrix.runner }}
           path: shots
           retention-days: 7
+      # One job each on purpose, so this waits here and not for another machine.
+      - name: Wait for the iOS 26 tests
+        if: matrix.runner == 'xcode-27'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          while true; do
+            result=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest" \
+              --jq '.jobs[] | select(.name == "Test on iOS 26") | if .status == "completed" then .conclusion else "waiting" end') || result=waiting
+            case "$result" in
+              success) break ;;
+              waiting|"") sleep 30 ;;
+              *) echo "::error::The iOS 26 tests ended in $result, so nothing was uploaded"; exit 1 ;;
+            esac
+          done
       - name: Archive
         if: matrix.runner == 'xcode-27'
         env:

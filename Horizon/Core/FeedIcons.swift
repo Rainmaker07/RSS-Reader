@@ -1,4 +1,3 @@
-import CryptoKit
 import Observation
 import UIKit
 
@@ -33,13 +32,13 @@ final class FeedIcons {
 
 private enum IconFile {
     private static let folder: URL = {
-        let folder = URL.cachesDirectory.appending(path: "Icons")
+        let folder = URL.cachesDirectory.appending(path: "Site icons 2")
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return folder
     }()
 
     private static func file(_ key: String) -> URL {
-        folder.appending(path: SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined())
+        folder.appending(path: key.fileName)
     }
 
     static func read(_ key: String) -> UIImage? {
@@ -57,10 +56,10 @@ private enum IconFile {
         let base = home?.1.url ?? page
         // Some pages put a lot of styling before their icons.
         var addresses = home.map { FeedIconLinks.links(in: String(decoding: $0.0.prefix(2_000_000), as: UTF8.self), base: base) } ?? []
-        for path in ["/apple-touch-icon.png", "/favicon.ico"] {
+        for path in ["/apple-touch-icon.png", "/apple-touch-icon-precomposed.png", "/favicon.ico"] {
             if let url = URL(string: path, relativeTo: base)?.absoluteURL, !addresses.contains(url) { addresses.append(url) }
         }
-        for address in addresses.prefix(5) {
+        for address in addresses.prefix(8) {
             guard let data = await ImageStore.download(address), let image = ImageStore.shrink(data, to: 120),
                   // Smaller ones look worse than the coloured letter.
                   min(image.size.width, image.size.height) >= 32 else { continue }

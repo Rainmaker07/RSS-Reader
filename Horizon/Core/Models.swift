@@ -70,6 +70,8 @@ final class Article {
     }
 
     var storyKey: String { story.isEmpty ? uid : story }
+    /// Removed while something was still working on it.
+    var isGone: Bool { modelContext == nil || isDeleted }
 
     /// Raise this when `storyKey(link:)` changes, so stored stories are keyed again.
     static let storyKeyVersion = 2
